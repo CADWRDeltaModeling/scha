@@ -4,7 +4,7 @@ Band ``Dk`` is modelled by a stochastic cycle at k times the M1 frequency
 (half the M2 frequency). Each band also carries a set of named lines, in cpd,
 on which its passband requirement is checked (see :mod:`scha.requirements`).
 The D1 set is the agreed cusp-room window, 0.83-1.13 cpd in 0.01 cpd steps.
-The D2-D8 line choices are provisional (design notes, section 8).
+The D2-D10 line choices are provisional (design notes, section 8).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import numpy as np
 
 from .tide_registry import rph
 
-MAX_BAND = 8
+MAX_BAND = 10
 
 
 def _cpd(name: str) -> float:
@@ -34,6 +34,8 @@ BAND_LINES: dict[str, np.ndarray] = {
     "D6": np.array([2 * _M2 + _N2, _cpd("M6"), 2 * _M2 + _S2, 2 * _M2 + _K2]),
     "D7": np.array([3 * _M2 + _O1, 3 * _M2 + _K1]),
     "D8": np.array([3 * _M2 + _N2, _cpd("M8"), 3 * _M2 + _S2, 3 * _M2 + _K2]),
+    "D9": np.array([4 * _M2 + _O1, 4 * _M2 + _K1]),
+    "D10": np.array([4 * _M2 + _N2, 5 * _M2, 4 * _M2 + _S2, 4 * _M2 + _K2]),
 }
 
 BandSpec = Union[str, Sequence[str]]
@@ -45,7 +47,7 @@ def band_number(label: str) -> int:
     Parameters
     ----------
     label : str
-        Band label ``D1`` .. ``D8`` (``D`` followed by an integer between 1 and ``MAX_BAND``).
+        Band label ``D1`` .. ``D10`` (``D`` followed by an integer between 1 and ``MAX_BAND``).
 
     Returns
     -------
@@ -69,7 +71,7 @@ def band_cpd(label: str) -> float:
     Parameters
     ----------
     label : str
-        Band label ``D1`` .. ``D8``.
+        Band label ``D1`` .. ``D10``.
 
     Returns
     -------

@@ -24,7 +24,26 @@ probably not sufficient.
   between themselves.
 - **Sacrificial bands (D5 and above at Freeport):** no passband requirement.
   Their role is to absorb high-frequency content that would otherwise go to the
-  subtide, the noise, or the main bands.
+  subtide, the noise, or the main bands. (2026-11-23: with the harmonic cap below,
+  sacrificial status is worth almost nothing and was what allowed runaways; it is
+  likely to be removed. See section 7, "Harmonic cap and band count".)
+- **Harmonic cap (2026-11-23, optional `harmonic_cap`, off by default):** on the
+  lines of every tidal harmonic that no required band holds (sacrificial or
+  unfitted bands up to D10, and k times M1 above D10 up to Nyquist), every fitted
+  band other than that harmonic's own has G_j <= cap. The noise (or the
+  harmonic's own band) must own those lines. Between two required bands it adds
+  nothing, because their passband requirements already hold every other gain to
+  at most delta there; so it is not the zero-gain guard band of the R target sets
+  (section 9). Tested value: cap = delta = 0.01; 0.5 was too weak.
+- **Raw subtide cap (2026-11-23, optional `sub_raw_cap`, off by default):** the
+  subtide gain without the post-filter is at most the cap on the subtide gap grid
+  above the D2 lines (from about 2 cpd). Above D2 the post-filter response is
+  below about 1e-4, so the post-filtered subtide requirement cannot see a trend
+  that takes over the noise there. Tested value 0.1: about four times the largest
+  value in sane fits (0.027 at MRZ, in the D2/D3 gap), against 0.98 in the ANH
+  runaway. The D1/D2 gap keeps only the post-filtered limit. A scale-free
+  alternative (the subtide's peak in each gap no higher than in the previous gap)
+  is non-smooth and was not tried.
 - **Subtide:** G_sub <= eps at the gap peaks between bands and above the last
   main band.
 - **Optional subtide/D1 crossover:** G_sub >= G_D1 at a chosen frequency. Without
@@ -99,6 +118,14 @@ No other recast has proved necessary.
   windows (19 points, never binding).
 - Sacrificial bands default to the highest two fitted. The Freeport 8-cycle runs
   had D5-D8 sacrificial (`sacrificial="D5-D8"` reproduces them).
+- Bands D1-D10 (2026-11-23; `bands.MAX_BAND = 10`). D9 lines 4M2+O1, 4M2+K1;
+  D10 lines 4M2+N2, M10 (5M2), 4M2+S2, 4M2+K2, following the D5-D8 pattern.
+- Harmonic cap: `Requirements.harmonic_cap`, `requirements.unheld_harmonic_lines`,
+  CLI `--harmonic-cap`; reported as `<band>_harmonic_max_gain` and
+  "harmonic max" in the summary line.
+- Raw subtide cap: `Requirements.sub_raw_cap`, CLI `--sub-raw-cap`; a mask over
+  the existing subtide gap grid (no extra gain evaluations); reported as
+  `subtide_raw_max_gain` and "sub raw max".
 - Trend prior (2026-11): large-variance approximation to a diffuse trend; see
   "Initial conditions (diffuse trend prior)" below.
 - `fastll.scha_signal_moments` / `SCHAFit.signal_moments`: filter-predicted
@@ -342,12 +369,217 @@ scha-paper experiment e4 (`gap_cv.py`): one year, withheld gaps of 6-48 h, a
   cell, removes the runaway. The exception is the (2,4) column at rho 0.985,
   where a broad D4 meets its passband. Smoother RMSE is 3.5-4.6 cms and
   forecast RMSE 4.3-6.0 cms, against a noise SD of 3.2 cms and tidal persistence
-  of 4.8 cms. The free constrained fits (rho 0.9927 for (2,3), 0.9901 for (2,4))
+  of 4.8 cms. (2026-11-24: that persistence is one-sided, the value whole lunar
+  days before the gap, and is the benchmark for the forecast, not the smoother.
+  Two-sided lunar-day interpolation scores 2.7-3.5 cms for 6-48 h gaps at PDC
+  and is about level with the smoother; see "Long gaps and persistence
+  baselines".) The free constrained fits (rho 0.9927 for (2,3), 0.9901 for (2,4))
   lie within 0.1-0.5 cms of the best cells, which sit at rho 0.993-0.997. (2,3)
   and (2,4) are within 0.05 cms of each other at this site.
 - The same D6 runaway appears in the (2,3) constrained D1-D6 fits at ANH, BIR,
   MSD and PDC, but not at MRZ or MIR. It follows the site's high-frequency
   content, not whether the variable is flow or elevation.
+
+### Harmonic cap and band count (MRZ elevation, PDC flow; 2026-11-23)
+
+scha-paper `experiments/e1_gain_requirements/subtide_gain.py`, full windows of
+`gap_cv_config_e1.yaml` (nothing withheld), 15 min, constrained, results in
+`results/e1_gain_requirements/`.
+
+- MRZ D1-D4 with every band required runs away under the constraints, at both
+  orders. From the automatic start (2,3) ran away (D4 half-gain band 3.03-6.60
+  cpd, covering the D5 and D6 lines; D4 cycle sd 24 m against D1 0.4 m; noise
+  sd 9.5 mm; ll 93121) and (2,4) did not (D4 3.66-4.07 cpd; noise 19.7 mm; ll
+  79249). Started from broad-D4 configurations, (2,4) converged to the runaway
+  too (ll 90484). So the sane fit is a local optimum for either order, and the
+  sacrificial-0 fix found at PDC does not generalise. Unconditional cycle
+  variance is a poor runaway diagnostic (it moves strongly with rho); the
+  half-gain bandwidth is a clear one.
+- Adding D5-D6 at MRZ (sacrificial) removes it: noise 10 mm, orderly bands, ll
+  99021 (2,3) and 98678 (2,4).
+- A cap only on each band's adjacent unrequired harmonics is not enough. At 0.5
+  D4 still took 45% of the D5 lines. At 0.01 the runaway moved to D2, whose
+  large variance put its skirts over D5-D8 past the required D3 and D4, and D1
+  took the subtide (crossover 0.12 cpd, the known band-swap optimum).
+- The harmonic cap (every band, every unheld harmonic) at 0.01 gives sane fits
+  in every case tried: MRZ D1-D4 (2,3) ll 79540, noise 19.7 mm, same as (2,4),
+  from the automatic start and from both runaway starts; PDC D1-D6 (D6 runaway
+  previously); no effect where fits were already sane (MRZ D1-D6, PDC D1-D4).
+- Unmodelled overtide energy is not neutral for the subtide. Noise is white, so a
+  noise variance inflated by energy above the top band also competes with the
+  trend at low frequency. PDC (2,3), capped, all bands up to D4 required and the
+  rest sacrificial:
+
+  | bands | ll | rho | sigma2_eps (cms^2) | subtide half-amplitude | 99% kernel half-width |
+  |---|---|---|---|---|---|
+  | D1-D4 | -94832 | 0.9934 | 10.6 | 222 h | 215 h |
+  | D1-D6 | -83796 | 0.9905 | 4.78 | 87 h | 84 h |
+  | D1-D8 | -71552 | 0.9881 | 1.82 | 68 h | 79 h |
+  | D1-D10 | -64304 | 0.9867 | 0.96 | 71 h | 90 h |
+
+  The likelihood gain shrinks by D10 and the subtide filter stops improving
+  after D8; the cap binds at the D11 harmonic at D1-D10. At MRZ the subtide
+  filter did not depend on the band count (half-amplitude 41-42 h): its
+  subtide is strong relative to the noise.
+- Sacrificial status with the cap is worth almost nothing. The lower of the two
+  sacrificial bands met 0.99 anyway (0.991-0.999); the top one dipped to
+  0.983-0.989. Requiring every band (`sacrificial: 0`) costs 11-16 ll at MRZ
+  D1-D6 and 0.3-2.5 ll at PDC D1-D10 (at most 0.09% in one-step prediction-error
+  variance), binds only the top band, and leaves rho, noise and the subtide gain
+  unchanged (PDC half-amplitude 70.6 -> 68.8 h). Making D5-D6 required at PDC
+  D1-D8 changed nothing. The cap prevents runaways; the passband is the filter
+  specification; sacrificial status only permits a band to be weak.
+- Subtide filter width (steady-state smoother kernel, half-width holding 99% /
+  99.9% of the absolute weights; same measure for the FIR filters): SCHA 84-117 h
+  at LPS and MRZ, against cosine-Lanczos 40 h 39 / 50 h, Godin 29 / 33 h, PL33
+  30 / 32 h and PL64 42 / 56 h. The long tail is diurnal ringing (tidal
+  estimation), not subtide averaging; the central lobe is comparable to the FIR
+  filters. Half-amplitude periods: SCHA 40-44 h at LPS and MRZ; PL 33 h;
+  cosine-Lanczos 51 h; Godin 66 h.
+
+### Gap CV with band count, capped (PDC, LPS, ANH; 2026-11-23)
+
+scha-paper e4 `gap_cv.py` without a grid (`gap_cv_config_cap_d{4,6,8}.yaml`,
+`gap_cv_config_capraw_d{4,6,8}.yaml`); same windows and withheld gaps as
+`gap_cv_config_e1.yaml` (LPS 2024-10-02 to 2025-09-30); every band required,
+harmonic cap 0.01; results in `results/e4_gap_cv_cap/` and, for ANH with the raw
+subtide cap 0.1, `results/e4_gap_cv_cap_raw/`. Smoother RMSE, 6 / 12 / 24 / 48 h
+gaps, (2,3):
+
+| site | D1-D4 | D1-D6 | D1-D8 | lunar-day interpolation (two-sided) | lunar-day persistence (one-sided) |
+|---|---|---|---|---|---|
+| PDC (cms) | 4.59 / 3.64 / 3.63 / 4.18 | 4.27 / 3.59 / 2.85 / 3.64 | 3.82 / 2.86 / 2.60 / 3.58 | 3.22 / 3.48 / 2.70 / 3.49 | 4.24 / 4.37 / 3.29 / 5.61 |
+| LPS (cms) | 22.7 / 22.1 / 23.7 / 24.0 | 15.1 / 15.9 / 19.5 / 21.3 | 12.7 / 11.6 / 17.0 / 21.2 | 13.4 / 22.5 / 20.3 / 23.5 | 17.8 / 32.8 / 31.5 / 44.5 |
+| ANH (m) | 0.041 / 0.041 / 0.040 / 0.063 | 0.023 / 0.023 / 0.036 / 0.052 | 0.015 / 0.018 / 0.037 / 0.054 | 0.053 / 0.057 / 0.051 / 0.061 | 0.095 / 0.090 / 0.083 / 0.120 |
+
+Baselines (`summarize_cap_cv.py`): lunar-day persistence fills a missing sample
+with the value whole lunar days (24.84 h) earlier, before the gap; it uses data on
+one side only and is the benchmark for the forecast. Lunar-day interpolation blends
+that linearly across the gap with the value whole lunar days later, after the gap,
+and is the benchmark for the smoother. Neither is an established term; define both
+when used. The smoother forecast (one-sided) against lunar-day persistence: PDC
+5.8 / 5.1 / 4.1 / 7.0 cms at D1-D8 (worse at every size), LPS mixed, ANH better at
+6-12 h and worse at 24-48 h.
+
+- More bands impute better at every site, most at short gaps; D1-D8 is best or
+  level everywhere except ANH at 24-48 h (level with D1-D6). (2,4) is within a few
+  percent of (2,3) throughout, slightly worse in most cells.
+- Against lunar-day interpolation the smoother wins clearly at ANH (3-4 times at
+  short gaps) and LPS (2 times at 12 h), and is about level at PDC (wins at 12 h,
+  loses at 6 and 48 h). The earlier comparison with one-sided persistence
+  flattered the smoother.
+- ANH without the raw subtide cap: D1-D6 (2,3) and D1-D8 (2,3) ran away into the
+  trend (subtide gain 0.7-0.98 from 2.45 to 12 cpd, noise sd 2 mm, ll about
+  48000 above the sane fit) and imputed badly (0.32 m at 48 h). The harmonic cap
+  does not apply to the subtide, and the post-filtered subtide requirement cannot
+  see it. With the raw cap the fits are sane (noise sd 9.9 mm at D1-D6, 4.9 mm at
+  D1-D8) and the cap is slack at the optimum (largest raw subtide gain
+  0.031-0.045): it only excludes the runaway basin. The (2,4) fits were the same
+  with and without it. ANH D1-D6 (2,4) took 40 min without the raw cap
+  (not converged) and 11 min with it.
+- The raw cap is slack at the PDC and LPS optima (largest raw subtide gain above
+  D2 at most 0.0074), so those fits were not rerun.
+- 95% coverage of the smoother is low, 0.74-0.94 (worst at 6 h gaps with D1-D6
+  at ANH): the smoother variance is optimistic in gaps.
+
+### Long gaps and persistence baselines (PDC, LPS, ANH; 2026-11-24)
+
+scha-paper e4 `gap_cv_config_long_d{4,6,8}.yaml`: gaps of 48, 72 and 96 h every
+10 days (about 12 per size), same windows, every band required, harmonic cap 0.01,
+raw subtide cap 0.1 at all sites; results in `results/e4_gap_cv_long/`
+(`summary.csv`, `gap_bridge.csv`, `error_split.csv`). Smoother RMSE, 48 / 72 / 96 h,
+(2,3):
+
+| site | D1-D4 | D1-D6 | D1-D8 | lunar-day interpolation |
+|---|---|---|---|---|
+| PDC (cms) | 3.65 / 4.56 / 5.12 | 3.57 / 4.03 / 4.80 | 3.53 / 3.86 / 5.25 | 3.34 / 3.30 / 4.02 |
+| LPS (cms) | 23.6 / 31.8 / 28.9 | 21.5 / 29.5 / 25.2 | 21.5 / 29.0 / 24.8 | 22.5 / 27.4 / 26.0 |
+| ANH (m) | 0.057 / 0.091 / 0.090 | 0.049 / 0.089 / 0.089 | 0.045 / 0.088 / 0.085 | 0.056 / 0.075 / 0.103 |
+
+- No cliff by 96 h for either method. Lunar-day interpolation wins at PDC at
+  every long gap (15-30% at 72-96 h); at LPS and ANH the two trade places (SCHA
+  ahead at 48 and 96 h, behind at 72 h). With about 12 gaps per size, differences
+  of 10-20% are within sampling noise, and error is not monotone in gap length.
+- The forecast falls well behind one-sided persistence at long gaps (ANH 96 h:
+  0.28-0.31 m against 0.20 m).
+- The higher-order cycles carry the tide through gaps (`gap_bridge.py`: a noise-free
+  unit M2 or K1 tide through each fit's smoother). Mid-gap amplitude at 48 h is
+  0.98-1.00 for the D1-D4 fits and 0.94-1.00 for D1-D8, except PDC D1-D8 (0.92-0.96);
+  at 96 h, 0.92-1.00 (D1-D4) and 0.57-0.97 (D1-D8, lowest at PDC). The first-order
+  formula, mid-gap amplitude 2 rho^(N/2) / (1 + rho^N) for a gap of N samples, is
+  much more pessimistic (0.39-0.94 at 48 h): order n >= 3 cycles interpolate
+  amplitude and phase smoothly, like a spline, instead of relaxing to zero. The
+  one-sided forecast decays much faster (0.39-0.96 of the tide at the end of a
+  48 h gap). As rho -> 1 the first-order bridge weights become linear, the same
+  form as lunar-day interpolation.
+- Error split (`error_split.py`: per-gap regression of the error on offset plus
+  linear trend, the subtide part, and on D1-D4 sinusoids, the tidal part; parts
+  not exactly orthogonal over 24-96 h). Inside gaps the smoothed tide's amplitude
+  is 0.97-1.01 of the observed at LPS and ANH, 0.89-0.93 for D1 at PDC: the LPS 48 h
+  error is not attenuation. At 72-96 h:
+  - ANH: SCHA's tidal error is about 30% below lunar-day interpolation's at 96 h
+    for every band set; its 72 h loss is all subtide (0.072 against 0.051 m).
+  - LPS: tidal parts level or SCHA ahead (D1-D6 best); the 72 h loss is subtide
+    (16-17 against 12.7 cms).
+  - PDC: subtide errors small for both; the loss is tidal (2.4-3.9 against 2.0-2.6
+    cms) and does not track rho (D1-D4 loses as much as D1-D8).
+- Interpretations, untested:
+  - Subtide in long gaps: the m = 2 trend bridges a gap as a cubic through the
+    levels and slopes at both ends (it is a smoothing spline), which can
+    overshoot when the edge slopes reflect short-lived changes; lunar-day
+    interpolation blends levels linearly. See the damped-slope item in section 8.
+  - Tide at PDC: bands are centred on multiples of M1, so M2 is stationary in the
+    D2 frame but S2, K1 and O1 rotate the band phasor (about 0.27 cycles for S2,
+    0.15 for K1 and O1 over 96 h); the smoother may cut the corner of that curved
+    path. Lunar-day interpolation keeps M2 and O1 exactly in phase. A property of
+    the band model, not of rho.
+- rho is a tension variable. Higher rho narrows the bands, which bridges the tide
+  better and leaves room for a more responsive subtide (the feasible subtide
+  passband edge depends almost only on rho, section 2); lower rho tracks
+  nonstationary tides and absorbs overtide energy. The likelihood chooses rho for
+  one-step prediction, not for gap bridging; on the PDC grid the best gap-CV cells
+  sat at rho 0.993-0.997, above the free fit (0.9927). More bands lower rho
+  (0.993 -> 0.988 at PDC).
+
+### Non-stationary stations: FPT flow and SDC elevation (2026-11-24)
+
+Added to `gap_cv_config_capraw_d{4,6,8}.yaml` (6-48 h) and
+`gap_cv_config_long_d{4,6,8}.yaml` (48-96 h): FPT flow 2021-05-16 to 2022-05-16
+(October 2021 atmospheric river, December 2021 storms) and SDC elevation
+2020-10-08 to 2021-09-29 (dry WY2021, the longest clean stretch). Every band
+required, harmonic cap 0.01, raw subtide cap 0.1 (slack: largest raw subtide gain
+0.008-0.009 at FPT, 0.026-0.044 at SDC). Smoother RMSE, (2,3), best band set (mostly
+D1-D8), against lunar-day interpolation:
+
+| gap | FPT (cms) | interp | SDC (m) | interp |
+|---|---|---|---|---|
+| 6 h | 17.0 | 32.1 | 0.014 | 0.056 |
+| 12 h | 21.7 | 31.6 | 0.023 | 0.050 |
+| 24 h | 21.4 | 42.2 | 0.043 | 0.079 |
+| 48 h (short / long layout) | 28.0 / 33.9 | 38.9 / 58.7 | 0.057 / 0.041 | 0.059 / 0.047 |
+| 72 h | 31.1 | 83.7 | 0.075 | 0.070 |
+| 96 h | 35.9 | 33.1 | 0.094 | 0.068 |
+
+- FPT: SCHA beats lunar-day interpolation by 30-60% up to 72 h and is level at
+  96 h. The baseline's subtide error is 50-75 cms at 48-72 h against 16-25 for
+  SCHA: persistence cannot follow river changes; the trend can. Tidal parts are
+  close. More bands help less than at the tidal sites (noise sd 14 -> 6.7 cms,
+  about 20% better at 6 h).
+- FPT forecast: RMSE 262 cms at 72 h against 102 for one-sided persistence. The
+  m = 2 trend extrapolates its slope, so a gap that starts on a flood rise or
+  recession runs far off. A damped slope would flatten the forecast too.
+- SDC repeats ANH: SCHA wins 2-4 times up to 24 h and at 48 h, and loses at 72-96 h
+  in the subtide part (0.056-0.080 m against 0.043-0.047); tidal parts close.
+- Across the five sites (PDC, LPS, ANH, FPT, SDC): the smoother wins up to 24-48 h
+  everywhere except PDC. At 72-96 h it loses on the subtide where the subtide is
+  slow and quiet (ANH, SDC, LPS) and wins decisively where it carries river
+  variability (FPT). The m = 2 trend's long-gap bridge (spline in the smoother,
+  slope extrapolation in the forecast) is now the main weakness, not the cycles.
+- Smoother coverage again low: 0.78-0.98.
+- ANH and SDC are candidates for a stronger classical baseline: harmonic analysis
+  plus a seasonal ARIMA on the residual (differenced at 24.84 h), or its
+  multivariate form with a neighbouring station given the same harmonic
+  treatment, which handles most of the subtide (the earlier Martinez approach).
 
 ### Subtide/D1 crossover (6 cycles; ll, best run per value)
 
@@ -437,7 +669,44 @@ scha-paper experiment e4 (`gap_cv.py`): one year, withheld gaps of 6-48 h, a
 ## 8. Open and deferred
 
 - D8 is the highest band planned; M9/M10 and the coloured background above it
-  stay with the noise.
+  stay with the noise. (2026-11-23: D9 and D10 added; at PDC they still improve
+  the likelihood, and the harmonic cap binds above D10.)
+- Sacrificial bands (2026-11-23): likely to be removed in favour of the
+  harmonic cap with every band required; otherwise change the default to
+  `sacrificial=0`, `harmonic_cap=delta`. Pending gap CV (scha-paper e4, no grid)
+  of D1-D4, D1-D6 and D1-D8 at PDC, LPS and ANH, both orders. (Done 2026-11-23,
+  section 7: more bands impute better; the raw subtide cap was needed at ANH.
+  The same default question applies to `sub_raw_cap=0.1`.)
+- Smoother 95% coverage in withheld gaps is 0.74-0.94; check whether this is
+  parameter uncertainty, non-Gaussian errors or nonstationarity.
+- Damped-slope trend (proposed 2026-11-24, not implemented): mu' = mu + beta,
+  beta' = phi beta + zeta, 0 < phi < 1; trend spectrum
+  sigma2_zeta / ((2 - 2 cos w)(1 - 2 phi cos w + phi^2)). Above the corner
+  1 / tau, tau = dt / (1 - phi), it rolls off like m = 2 (1/w^4), keeping the
+  subtide filter; across gaps much longer than tau the slope is forgotten and the
+  bridge tends to level-holding linear interpolation, like m = 1, without spline
+  overshoot. One unit root (I(1)); the slope is stationary with prior variance
+  sigma2_zeta / (1 - phi^2). Continuous-time analogue: integrated
+  Ornstein-Uhlenbeck (exact discretisation with exponentials in dt). tau of 1-2 d
+  puts the corner at 0.1-0.16 cpd, below the subtide/D1 crossover. phi would be a
+  new parameter, best set from a chosen tau rather than estimated. Not a fix:
+  adding level noise to m = 2 (Harvey's local linear trend) goes the wrong way
+  (1/w^2 roll-off at the tidal bands, spline across long gaps). Test first: ANH
+  and LPS long gaps with tau 1 and 2 d; check the subtide part of the gap error
+  and the subtide gain. Related, cheaper: an m = 1 refit for the same cases.
+  (2026-11-24: SDC shows the same long-gap subtide loss, and the FPT forecast
+  blow-up at 72 h is slope extrapolation; add SDC and FPT to the test.)
+- Within-band beat hypothesis for the PDC long-gap tidal loss: synthetic
+  two-constituent tides (M2 + S2, K1 + O1) through each fit's smoother and through
+  lunar-day interpolation (`gap_bridge.py` machinery).
+- Gap-bridging criterion for rho: mid-gap tidal amplitude as a function of rho,
+  n and gap length, computed exactly from the smoother (`gap_bridge.py` does it for
+  fitted models).
+- ANH D1-D6 (2,4) is consistently slow (11, 33 and 40 min against 2-5 min for the
+  other fits); not investigated.
+- scha-paper `docs/paper_plan.md` still says PDC gap RMSE is "better than tidal
+  persistence" (the one-sided baseline) and that bands above D4 should not be
+  added by default; both need revising.
 - Imputation study: needs optional constraints and fixed rho and sigma2_eps
   (all available).
 - Amplitude/phase error bounds from the smoother covariance (2x2 top-pair
@@ -452,7 +721,7 @@ scha-paper experiment e4 (`gap_cv.py`): one year, withheld gaps of 6-48 h, a
   on aliasing. Harmonic-aware upsampling: smoother on the fine grid with the
   missing points as NaN (the m = 2 trend smoother is a cubic smoothing spline).
   Proposed check: fit 60-min subsample, compare with withheld 15-min values.
-- The choice of named lines for D2-D6 is provisional.
+- The choice of named lines for D2-D6 is provisional (also D7-D10).
 
 ## 9. Durable lessons
 
@@ -522,13 +791,35 @@ scha-paper experiment e4 (`gap_cv.py`): one year, withheld gaps of 6-48 h, a
 - Bands above the last well-resolved band, required or sacrificial, should not
   be added by default. Weak, transient overtide energy is not well identified;
   a high band with no width limit can grow to absorb it plus the noise. The
-  noise term is an acceptable home for it.
+  noise term is an acceptable home for it. (2026-11-23: the harmonic cap is that
+  width limit. With it, D5-D10 fit sanely at MRZ and PDC and gain thousands in
+  ll; leaving their energy in the white noise can slow the subtide filter badly,
+  as at PDC. "No D5/D6" is too strict; where to stop is pending the gap CV.)
 - Grid or continuation studies under plain ML must check which optimum each
   cell is in (loglik, sigma2_eps, kappa pattern). Warm-starting along a path
   carries a runaway through the whole grid. Start each cell from one anchor fit.
 - Zero-gain "guard band" targets between tidal bands, as in the R filter-prior
   target sets, can only be met by the noise owning the gap. This is why the
-  current design places no requirement between bands.
+  current design places no requirement between bands. (2026-11-23: still true
+  between two required bands. Where no required band holds a harmonic, the
+  noise should own it, and the harmonic cap requires exactly that. Caps at
+  midpoints were rejected: with little noise between two required bands, a 0.5
+  cap on both pins their crossover.)
+- Runaways need two guards, not one: a minimum gain stops a required band being
+  destroyed, and the harmonic cap stops any band taking over a harmonic it does
+  not own. Capping only a band's adjacent harmonics leaves distant bands free
+  to reach over required ones with large-variance skirts.
+- The subtide needs its own guard above the bands. A requirement on the
+  post-filtered subtide is blind where the post-filter response is negligible
+  (above about 2 cpd for an 18 h cosine-Lanczos), so a trend can take over the
+  noise there with a large likelihood gain. The gap CV exposed it; the
+  likelihood rewarded it.
+- Unmodelled overtide energy in the white noise is not harmless: it raises the
+  noise level at low frequency too and slows the subtide filter (PDC: subtide
+  half-amplitude 222 h with D1-D4, 68 h with D1-D8).
+- The likelihood chooses rho (and sigma2_zeta) for one-step prediction. Gap
+  bridging prefers higher rho; tracking nonstationary tides prefers lower. Do
+  not expect the likelihood optimum to be the gap-filling optimum.
 
 ### Interpretation pitfalls
 
@@ -538,6 +829,14 @@ scha-paper experiment e4 (`gap_cv.py`): one year, withheld gaps of 6-48 h, a
   trend was mimicking missing overtides was built this way and rejected.
 - Claims about which frequency range "decides" the likelihood need a test, not
   a narrative.
+- Compare the smoother with a two-sided baseline (lunar-day interpolation) and the
+  forecast with a one-sided one (lunar-day persistence). Comparing the smoother with
+  one-sided persistence overstated SCHA's advantage at PDC.
+- First-order (n = 1) reasoning about how far the tide carries into a gap is far
+  too pessimistic for the fitted n = 3 and n = 4 cycles; compute it from the
+  smoother (`gap_bridge.py`) rather than from rho^k.
+- With about 12 gaps per size, gap-CV differences of 10-20% between methods or
+  gap lengths are within sampling noise.
 
 ### Classical filter facts (for comparison text)
 

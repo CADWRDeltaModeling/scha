@@ -329,6 +329,10 @@ def main():
                                                   "(default 2 = highest two).")
 @click.option("--sub-cross", type=float, default=None, help="Require subtide gain >= D1 gain at this cpd.")
 @click.option("--sub-pass", type=float, default=None, help="Require subtide passband up to this cpd.")
+@click.option("--harmonic-cap", type=float, default=None,
+              help="Cap each band's gain at this on every harmonic no required band holds, except its own.")
+@click.option("--sub-raw-cap", type=float, default=None,
+              help="Cap the subtide gain without post-filter at this above the D2 lines (e.g. 0.1).")
 @click.option("--post-filter", default=None, help="Subtide post-filter cutoff, e.g. 18h, or none (default 18h).")
 @click.option("--fix", multiple=True, help="Hold a parameter fixed: rho=0.985, sigma2_zeta=1e-7, "
                                            "sigma2_kappa:D1=1e-10. Repeatable.")
@@ -341,7 +345,8 @@ def main():
 @click.option("--verbose", "-v", is_flag=True, help="Per-iteration optimiser output.")
 @_logging_options
 def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sacrificial, sub_cross,
-            sub_pass, post_filter, fix, start_fit, maxiter, workers, decomposition, verbose):
+            sub_pass, harmonic_cap, sub_raw_cap, post_filter, fix, start_fit, maxiter, workers, decomposition,
+            verbose):
     """Fit a SCHA model to the series in INPUT and write the fit YAML.
 
     \f
@@ -369,6 +374,10 @@ def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sac
         Count, band spec or ``none`` (``--sacrificial``).
     sub_cross, sub_pass : float or None
         Subtide crossover and passband requirements in cpd (``--sub-cross``, ``--sub-pass``).
+    harmonic_cap : float or None
+        Cap on band gains at harmonics no required band holds (``--harmonic-cap``).
+    sub_raw_cap : float or None
+        Cap on the subtide gain without post-filter above the D2 lines (``--sub-raw-cap``).
     post_filter : str or None
         Subtide post-filter cutoff such as ``18h``, or ``none`` (``--post-filter``).
     fix : tuple of str
@@ -394,7 +403,8 @@ def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sac
             raise click.BadParameter(f"Unknown config keys {sorted(unknown)}; allowed {list(_FIT_KEYS)}.",
                                      param_hint="--config")
     req = dict(kw.get("requirements") or {})
-    flags = dict(delta=delta, eps=eps, sub_cross=sub_cross, sub_pass=sub_pass)
+    flags = dict(delta=delta, eps=eps, sub_cross=sub_cross, sub_pass=sub_pass, harmonic_cap=harmonic_cap,
+                 sub_raw_cap=sub_raw_cap)
     req.update({k: v for k, v in flags.items() if v is not None})
     if sacrificial is not None:
         s = _none_or(sacrificial)

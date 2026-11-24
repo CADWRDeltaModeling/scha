@@ -8,10 +8,21 @@ in cycles per day:
 - subtide: G_sub * H <= eps between bands and above the last band, with H the
   response of an optional cosine-Lanczos post-filter applied to the subtide;
 - optional subtide passband: G_sub >= 1 - delta from 0.02 cpd to ``sub_pass``;
-- optional crossover: G_sub >= G_D1 at ``sub_cross``.
+- optional crossover: G_sub >= G_D1 at ``sub_cross``;
+- optional harmonic cap: G_j <= ``harmonic_cap`` on the lines of every tidal
+  harmonic that no required band holds (sacrificial or unfitted bands, and k
+  times M1 above D10 up to Nyquist), except band j's own lines;
+- optional raw subtide cap: G_sub <= ``sub_raw_cap`` (no post-filter) on the
+  gap grid above the D2 lines.
 
 Sacrificial bands have no passband requirement; they absorb high-frequency
 content that would otherwise go to the subtide, the noise or the main bands.
+The harmonic cap stops any band from taking over a harmonic that no required band
+holds, whether by widening (the top band) or through its skirts (a distant band
+with a large variance); that content then goes to the noise or to its own band.
+The raw subtide cap stops the trend from taking over the noise above D2, which the
+post-filtered subtide requirement cannot see because the post-filter response is
+negligible there.
 See .github/docs/scha_design.md, sections 1-3.
 """
 from __future__ import annotations
@@ -21,7 +32,7 @@ from typing import Optional, Sequence, Union
 
 import numpy as np
 
-from .bands import BAND_LINES, BandSpec, parse_sacrificial
+from .bands import BAND_LINES, MAX_BAND, BandSpec, band_cpd, band_number, parse_sacrificial
 from .gains import cosine_lanczos_response, gains
 from .params import SCHAParams
 from .timestep import freq_hours
@@ -52,6 +63,15 @@ class Requirements:
         Cosine-Lanczos cutoff applied to the subtide (hours, or a duration such
         as ``"18h"``). The subtide product is then the post-filtered subtide. Default
         ``"18h"``; None means no post-filter.
+    harmonic_cap : float, optional
+        Require each band's gain to be at most this on the lines of every harmonic that
+        no required band holds, other than its own (see
+        :func:`scha.requirements.unheld_harmonic_lines`). Default None (no requirement).
+    sub_raw_cap : float, optional
+        Require the subtide gain without the post-filter to be at most this on the gap
+        grid above the D2 lines (from about 2 cpd). Default None (no requirement); 0.1
+        does not bind on sane fits tried (largest 0.027) and rules out a trend taking
+        over the noise (0.98).
     """
 
     delta: float = 0.01
@@ -60,6 +80,8 @@ class Requirements:
     sub_cross: Optional[float] = None
     sub_pass: Optional[float] = None
     post_filter: Union[float, str, None] = "18h"
+    harmonic_cap: Optional[float] = None
+    sub_raw_cap: Optional[float] = None
 
     def post_filter_hours(self) -> Optional[float]:
         """Return the post-filter cutoff in hours.
@@ -153,6 +175,37 @@ def subtide_gap_grid(bands: Sequence[str], step_h: float) -> np.ndarray:
     return np.concatenate(parts)
 
 
+def unheld_harmonic_lines(band: str, required: Sequence[str], step_h: float) -> np.ndarray:
+    """Return the harmonic-cap frequencies of one band.
+
+    These are the lines of every harmonic Dj that is not a required band (a
+    required band's passband requirement already holds every other gain to at most
+    delta on its lines), other than ``band`` itself: the named lines for j <= ``MAX_BAND``
+    and j times M1 above, excluding lines within 0.1 cpd of Nyquist.
+
+    Parameters
+    ----------
+    band : str
+        Band label ``Dk``.
+    required : sequence of str
+        Bands with a passband requirement.
+    step_h : float
+        Sampling step in hours.
+
+    Returns
+    -------
+    np.ndarray
+        Frequencies in cycles per day (possibly empty).
+    """
+    k = band_number(band)
+    top = 12.0 / step_h - 0.1
+    m1 = band_cpd("D1")
+    parts = [BAND_LINES[f"D{j}"] for j in range(1, MAX_BAND + 1) if j != k and f"D{j}" not in required]
+    parts.append(np.arange(MAX_BAND + 1, int(top / m1) + 1) * m1)
+    f = np.concatenate(parts)
+    return f[f < top]
+
+
 @dataclass
 class CompiledRequirements:
     """Requirements resolved for a set of bands and a sampling step.
@@ -182,6 +235,8 @@ class CompiledRequirements:
     _sub_h: np.ndarray = None
     _subpass_slice: Optional[slice] = None
     _cross_index: Optional[int] = None
+    _cap_slices: list = None
+    _raw_mask: Optional[np.ndarray] = None
 
     @classmethod
     def build(cls, req: Requirements, bands: Sequence[str], step_h: float) -> "CompiledRequirements":
@@ -232,9 +287,19 @@ class CompiledRequirements:
             cross_index = pos
             chunks.append(np.array([req.sub_cross]))
             pos += 1
+        cap_slices = []
+        if req.harmonic_cap is not None:
+            for c, b in enumerate(bands):
+                f = unheld_harmonic_lines(b, required, step_h)
+                if f.size:
+                    cap_slices.append((c, slice(pos, pos + f.size)))
+                    chunks.append(f)
+                    pos += f.size
+        raw_mask = sub > BAND_LINES["D2"].max() if req.sub_raw_cap is not None else None
         return cls(req=req, bands=bands, step_h=float(step_h), required=required, _f=np.concatenate(chunks),
                    _pass_slices=pass_slices, _sub_slice=sub_slice, _sub_h=sub_h,
-                   _subpass_slice=subpass_slice, _cross_index=cross_index)
+                   _subpass_slice=subpass_slice, _cross_index=cross_index, _cap_slices=cap_slices,
+                   _raw_mask=raw_mask)
 
     def margins(self, p: SCHAParams) -> np.ndarray:
         """Return the log-gain margins of every requirement.
@@ -248,8 +313,10 @@ class CompiledRequirements:
         -------
         np.ndarray
             log G - log(1 - delta) on passband lines, log eps - log(G_sub H) on the
-            gap grid, and the optional subtide passband and crossover terms; all
-            >= 0 when every requirement is met (SLSQP inequality form).
+            gap grid, the optional subtide passband and crossover terms,
+            log cap - log G_j on the harmonic-cap lines, and
+            log sub_raw_cap - log G_sub on the gap grid above D2; all >= 0 when every
+            requirement is met (SLSQP inequality form).
         """
         g = gains(p, self._f, self.step_h)
         d, e = self.req.delta, self.req.eps
@@ -260,6 +327,10 @@ class CompiledRequirements:
         if self._cross_index is not None:
             k = self._cross_index
             out.append(np.array([np.log(g[0, k]) - np.log(g[1, k])]))
+        for c, s in self._cap_slices or ():
+            out.append(np.log(self.req.harmonic_cap) - np.log(g[1 + c, s]))
+        if self._raw_mask is not None:
+            out.append(np.log(self.req.sub_raw_cap) - np.log(g[0, self._sub_slice][self._raw_mask]))
         return np.concatenate(out)
 
     def report(self, p: SCHAParams) -> dict:
@@ -275,7 +346,9 @@ class CompiledRequirements:
         dict
             ``<band>_min_gain`` per required band, ``subtide_max_gain`` and
             ``subtide_max_gain_cpd`` (including the post-filter), and when set
-            ``subtide_pass_min_gain`` and ``sub_cross_gain_ratio``.
+            ``subtide_pass_min_gain``, ``sub_cross_gain_ratio``, per capped band
+            ``<band>_harmonic_max_gain``, and ``subtide_raw_max_gain`` with
+            ``subtide_raw_max_gain_cpd`` (no post-filter, above D2).
         """
         g = gains(p, self._f, self.step_h)
         out = {}
@@ -290,6 +363,13 @@ class CompiledRequirements:
         if self._cross_index is not None:
             k = self._cross_index
             out["sub_cross_gain_ratio"] = float(g[0, k] / g[1, k])
+        for c, s in self._cap_slices or ():
+            out[f"{self.bands[c]}_harmonic_max_gain"] = float(g[1 + c, s].max())
+        if self._raw_mask is not None and self._raw_mask.any():
+            gr = g[0, self._sub_slice][self._raw_mask]
+            j = int(np.argmax(gr))
+            out["subtide_raw_max_gain"] = float(gr[j])
+            out["subtide_raw_max_gain_cpd"] = float(self._f[self._sub_slice][self._raw_mask][j])
         return out
 
     def report_line(self, p: SCHAParams) -> str:
@@ -304,8 +384,10 @@ class CompiledRequirements:
         -------
         str
             Minimum gain per required band, maximum subtide gain (times the post-filter
-            response if there is one) with its frequency in cpd, and the minimum
-            subtide passband gain when ``sub_pass`` is set.
+            response if there is one) with its frequency in cpd, the minimum
+            subtide passband gain when ``sub_pass`` is set, the largest
+            harmonic-cap gain when ``harmonic_cap`` is set, and the largest raw subtide
+            gain above D2 when ``sub_raw_cap`` is set.
         """
         r = self.report(p)
         parts = [f"{b} min {r[f'{b}_min_gain']:.4f}" for b in self.required]
@@ -313,4 +395,10 @@ class CompiledRequirements:
         parts.append(f"{tag} max {r['subtide_max_gain']:.2e}@{r['subtide_max_gain_cpd']:.2f}")
         if "subtide_pass_min_gain" in r:
             parts.append(f"sub pass min {r['subtide_pass_min_gain']:.4f}")
+        caps = {b: r[f"{b}_harmonic_max_gain"] for b in self.bands if f"{b}_harmonic_max_gain" in r}
+        if caps:
+            b = max(caps, key=caps.get)
+            parts.append(f"harmonic max {caps[b]:.3f} ({b})")
+        if "subtide_raw_max_gain" in r:
+            parts.append(f"sub raw max {r['subtide_raw_max_gain']:.2e}@{r['subtide_raw_max_gain_cpd']:.2f}")
         return "  ".join(parts)

@@ -46,6 +46,39 @@ stated as steady-state smoother gains. In Python they are given as a
    * - ``post_filter`` (``"18h"``)
      - ``--post-filter``
      - cosine-Lanczos cutoff applied to the subtide; ``none`` turns it off
+   * - ``harmonic_cap``
+     - ``--harmonic-cap``
+     - each band's gain is at most this on the lines of every tidal harmonic that no
+       required band holds (sacrificial or unfitted bands, and multiples of M1 above
+       D10), except the band's own lines
+
+The harmonic cap guards against runaways in which one band takes over harmonics
+that no required band holds, absorbing their energy and much of the noise. The
+band may widen (usually the top or a sacrificial band), or a distant band may grow
+a large variance whose skirts reach past the required bands in between. The energy
+then goes to the noise, or to its own band if one is fitted. Between two required
+bands the cap adds nothing: their passband requirements already hold every other
+gain to at most ``delta`` on their lines. ``delta`` is a strict cap; ``0.5`` was
+too weak to stop a widening top band in tests.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 20 60
+
+   * - Python (default)
+     - CLI flag
+     - Meaning
+   * - ``sub_raw_cap``
+     - ``--sub-raw-cap``
+     - subtide gain without the post-filter is at most this between and above the
+       bands from the D2 lines (about 2 cpd) up
+
+The subtide requirement controlled by ``eps`` applies to the post-filtered
+subtide, and above about 2 cpd the post-filter response is negligible. A trend
+flexible enough to take over the noise there (subtide gain near 1 between and
+above the bands, with a collapsed noise variance) would still meet it; such a fit
+has a high likelihood but fills long gaps badly. ``sub_raw_cap`` rules this out.
+``0.1`` is about four times the largest value seen in sane fits.
 
 For example:
 

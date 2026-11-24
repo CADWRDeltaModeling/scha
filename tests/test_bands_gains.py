@@ -67,6 +67,46 @@ def test_gap_grid_and_margins():
     assert creq2.margins(p).size == g.size - nlines
 
 
+def test_harmonic_cap_placement_and_margins():
+    from scha.bands import MAX_BAND
+    from scha.requirements import unheld_harmonic_lines
+    req = ["D1", "D2", "D3", "D4"]
+    unheld = np.concatenate([BAND_LINES[f"D{j}"] for j in range(5, MAX_BAND + 1)])
+    above = np.arange(MAX_BAND + 1, int(47.9 / band_cpd("D1")) + 1) * band_cpd("D1")
+    # every band, not only D4, is capped on all unheld harmonics D5.. up to Nyquist - 0.1
+    for b in req:
+        np.testing.assert_allclose(unheld_harmonic_lines(b, req, 0.25), np.r_[unheld, above])
+    # a sacrificial band is not capped on its own lines
+    own = unheld_harmonic_lines("D5", req, 0.25)
+    assert not np.isin(BAND_LINES["D5"], own).any() and np.isin(BAND_LINES["D6"], own).all()
+    assert np.all(unheld_harmonic_lines("D4", req, 2.0) < 6.0 - 0.1)  # lines near Nyquist dropped
+    p = _params(0.25)
+    base = CompiledRequirements.build(Requirements(sacrificial=0, post_filter=None), req, 0.25)
+    creq = CompiledRequirements.build(Requirements(sacrificial=0, post_filter=None, harmonic_cap=0.5), req, 0.25)
+    m = creq.margins(p)
+    nf = unheld.size + above.size
+    assert m.size == base.margins(p).size + 4 * nf
+    g = gains(p, np.r_[unheld, above], 0.25)
+    np.testing.assert_allclose(m[-nf:], np.log(0.5) - np.log(g[4]))
+    assert creq.report(p)["D2_harmonic_max_gain"] == pytest.approx(g[2].max())
+
+
+def test_sub_raw_cap_grid_and_margins():
+    p = _params(0.25)
+    bands4 = ["D1", "D2", "D3", "D4"]
+    base = CompiledRequirements.build(Requirements(sacrificial=0), bands4, 0.25)
+    creq = CompiledRequirements.build(Requirements(sacrificial=0, sub_raw_cap=0.1), bands4, 0.25)
+    grid = subtide_gap_grid(bands4, 0.25)
+    above = grid[grid > BAND_LINES["D2"].max()]
+    m = creq.margins(p)
+    assert m.size == base.margins(p).size + above.size
+    # raw gain, no post-filter, so the D1/D2 gap is excluded and H is not applied
+    np.testing.assert_allclose(m[-above.size:], np.log(0.1) - np.log(gains(p, above, 0.25)[0]))
+    rep = creq.report(p)
+    assert rep["subtide_raw_max_gain"] == pytest.approx(gains(p, above, 0.25)[0].max())
+    assert rep["subtide_raw_max_gain_cpd"] > BAND_LINES["D2"].max()
+
+
 def test_post_filter_response_matches_vtools_impulse():
     pytest.importorskip("vtools")
     from vtools.functions.filter import cosine_lanczos
