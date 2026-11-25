@@ -1,7 +1,8 @@
 """State-space matrices for the SCHA(m, n) model.
 
 Builds the transition, shock-loading, observation and variance matrices of a
-smooth trend of order m plus Nc stochastic cycles of order n, and the default
+smooth trend of order m (optionally with its lowest-order state damped by phi, e.g.
+a damped slope for m = 2) plus Nc stochastic cycles of order n, and the default
 prior (a0, P0) on the pre-sample state. Optionally the model is returned in
 scaled state coordinates (see :func:`state_scales`).
 
@@ -12,11 +13,11 @@ import numpy as np
 from typing import Tuple
 from .params import SCHAParams
 
-def _trend_blocks(m: int, sigma2_zeta: float):
+def _trend_blocks(m: int, sigma2_zeta: float, phi: float | None = None):
     """
     Trend (order m) in 'integrated random walk' companion form.
     State order: [mu_m, mu_{m-1}, ..., mu_1].
-    mu_1,t = mu_1,t-1 + zeta_t
+    mu_1,t = phi mu_1,t-1 + zeta_t   (phi = 1 when undamped)
     mu_i,t = mu_i,t-1 + mu_{i-1,t-1} for i=2..m
     Observation uses mu_m (top state).
 
@@ -26,11 +27,14 @@ def _trend_blocks(m: int, sigma2_zeta: float):
         Trend order, at least 1.
     sigma2_zeta : float
         Variance of the shock zeta_t entering mu_1.
+    phi : float or None, optional
+        Damping of mu_1 (per sample). None (default) is undamped (phi = 1).
 
     Returns
     -------
     T : (m, m) ndarray
-        Transition matrix (ones on the diagonal and first superdiagonal).
+        Transition matrix (ones on the diagonal and first superdiagonal; ``phi`` in the
+        last diagonal entry when damped).
     R : (m, 1) ndarray
         Shock loading; the shock enters the last state, mu_1.
     Q : (1, 1) ndarray
@@ -49,6 +53,8 @@ def _trend_blocks(m: int, sigma2_zeta: float):
     # Diagonal ones
     for i in range(m):
         T[i, i] = 1.0
+    if phi is not None:
+        T[m - 1, m - 1] = phi
     # Superdiagonal ones (shift)
     for i in range(m - 1):
         T[i, i+1] = 1.0
@@ -159,10 +165,10 @@ def build_scha_state_space(p: SCHAParams, scale_rho: float | None = None) -> dic
     Parameters
     ----------
     p : scha.params.SCHAParams
-        Model parameters: trend order ``m``, cycle order ``n``, damping
-        ``rho``, cycle frequencies ``lambdas`` (radians per sample, one per
-        cycle), and variances ``sigma2_eps``, ``sigma2_zeta`` and
-        ``sigma2_kappa`` (one per cycle).
+        Model parameters: trend order ``m``, optional trend damping ``phi``,
+        cycle order ``n``, damping ``rho``, cycle frequencies ``lambdas``
+        (radians per sample, one per cycle), and variances ``sigma2_eps``,
+        ``sigma2_zeta`` and ``sigma2_kappa`` (one per cycle).
     scale_rho : float or None, optional
         Reference rho for the diagonal state scaling. If None (default) the
         model is returned in unscaled coordinates (D = 1).
@@ -211,7 +217,7 @@ def build_scha_state_space(p: SCHAParams, scale_rho: float | None = None) -> dic
     m, n = p.m, p.n
     Nc = len(p.lambdas)
     # Trend blocks
-    T_tr, R_tr, Q_tr, Z_tr = _trend_blocks(m, p.sigma2_zeta)
+    T_tr, R_tr, Q_tr, Z_tr = _trend_blocks(m, p.sigma2_zeta, p.phi)
     # Each cycle block
     F_list, G_list = [], []
     for lam in p.lambdas:
@@ -253,7 +259,9 @@ def build_scha_state_space(p: SCHAParams, scale_rho: float | None = None) -> dic
 def default_prior(p: SCHAParams, sigma2_diffuse: float = 1e6, scale_rho: float | None = None):
     """Construct a default prior (a0, P0) matching what the R examples use:
 
-    - trend states: diffuse diagonal entries (sigma2_diffuse)
+    - trend states: diffuse diagonal entries (sigma2_diffuse); with a damped trend
+      (``p.phi``) the damped state mu_1 instead gets its stationary variance
+      sigma2_zeta / (1 - phi^2)
     - each cycle block: unconditional stationary covariance solved from F X F' + G W G'
 
     With scale_rho, P0 is returned in the scaled coordinates of build_scha_state_space.
@@ -278,9 +286,9 @@ def default_prior(p: SCHAParams, sigma2_diffuse: float = 1e6, scale_rho: float |
         Prior mean of the pre-sample state x_0, all zeros.
     P0 : (dim, dim) ndarray
         Prior covariance, block diagonal: ``sigma2_diffuse * I`` on the
-        trend, and the stationary cycle covariance (see
-        :func:`scha.uncond.cycle_unconditional_cov`) on each cycle. With
-        `scale_rho` it is ``D^-1 P0 D^-1``.
+        trend (except the damped state, see above), and the stationary cycle
+        covariance (see :func:`scha.uncond.cycle_unconditional_cov`) on each
+        cycle. With `scale_rho` it is ``D^-1 P0 D^-1``.
 
     Raises
     ------
@@ -295,7 +303,8 @@ def default_prior(p: SCHAParams, sigma2_diffuse: float = 1e6, scale_rho: float |
     Notes
     -----
     The trend is non-stationary, so it has no stationary covariance; the
-    diagonal ``sigma2_diffuse`` stands in for a diffuse prior. The default
+    diagonal ``sigma2_diffuse`` stands in for a diffuse prior on its
+    ``p.n_diffuse`` undamped states. The default
     1e6 is only a placeholder; ``scha.fit`` passes a value computed from the
     centred data (see :func:`scha.fastll.diffuse_variance`).
     """
@@ -305,9 +314,11 @@ def default_prior(p: SCHAParams, sigma2_diffuse: float = 1e6, scale_rho: float |
     dim = m + Nc * (2 * n)
     a0 = np.zeros((dim,))
     P0 = np.zeros((dim, dim))
-    # trend block: diffuse diagonal
+    # trend block: diffuse diagonal; a damped mu_1 is stationary
     for i in range(m):
         P0[i, i] = sigma2_diffuse
+    if p.phi is not None:
+        P0[m - 1, m - 1] = p.sigma2_zeta / (1.0 - p.phi ** 2)
     # cycles: unconditional covariance per-cycle
     for c in range(Nc):
         start = m + c*(2*n)

@@ -38,7 +38,8 @@ The model
 
    y_t = trend_t + sum_j cycle_j,t + eps_t
 
-The trend is an m-th order integrated random walk. Each cycle is an n-th order
+The trend is an m-th order integrated random walk whose slope (for m = 2) has a finite
+memory, 48 h by default (see :doc:`advanced`). Each cycle is an n-th order
 stochastic cycle with damping ``rho`` at a fixed frequency, a multiple of the M1
 frequency (about 0.966 cpd). ``SCHA(m,n)`` names the orders. The default is
 SCHA(2,3) with bands D1 to D6.

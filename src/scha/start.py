@@ -87,7 +87,7 @@ def _periodogram(y: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
 
 
 def auto_start(y: np.ndarray, step_h: float, lambdas: Sequence[float], m: int = 2, n: int = 3,
-               rho: Optional[float] = None) -> SCHAParams:
+               rho: Optional[float] = None, phi: Optional[float] = None) -> SCHAParams:
     """Return starting parameters from the periodogram of y.
 
     Parameters
@@ -102,6 +102,9 @@ def auto_start(y: np.ndarray, step_h: float, lambdas: Sequence[float], m: int = 
         Trend and cycle orders (defaults 2 and 3).
     rho : float, optional
         Start rho; default :func:`default_rho`.
+    phi : float, optional
+        Trend damping per sample (see :class:`scha.params.SCHAParams`), carried into the
+        trend model spectrum and the result; default None (undamped).
 
     Returns
     -------
@@ -123,7 +126,7 @@ def auto_start(y: np.ndarray, step_h: float, lambdas: Sequence[float], m: int = 
     half = 0.5 * _M1_CPD
     # expected periodogram ordinate of a component with density S is (2 / nn) * S
     shape = component_spectra(SCHAParams(m=m, n=n, rho=rho, lambdas=lambdas, sigma2_eps=1.0, sigma2_zeta=1.0,
-                                         sigma2_kappa=[1.0] * len(lambdas)), cpd, step_h, relative=False)
+                                         sigma2_kappa=[1.0] * len(lambdas), phi=phi), cpd, step_h, relative=False)
     shape *= 2.0 / nn
 
     hf = cpd > (band_cpd.max() + half if lambdas else 2.0)
@@ -143,4 +146,5 @@ def auto_start(y: np.ndarray, step_h: float, lambdas: Sequence[float], m: int = 
     ratio = np.maximum(I[low] - noise, _FLOOR * noise) / shape[0][low]
     zeta = float(np.median(ratio) / np.log(2.0))
     kappa = [level(np.abs(cpd - c) <= half, shape[1 + k]) for k, c in enumerate(band_cpd)]
-    return SCHAParams(m=m, n=n, rho=rho, lambdas=lambdas, sigma2_eps=eps, sigma2_zeta=zeta, sigma2_kappa=kappa)
+    return SCHAParams(m=m, n=n, rho=rho, lambdas=lambdas, sigma2_eps=eps, sigma2_zeta=zeta, sigma2_kappa=kappa,
+                      phi=phi)

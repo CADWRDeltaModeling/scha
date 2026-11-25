@@ -12,6 +12,57 @@ By default the highest two fitted bands are *sacrificial*: they carry no passban
 requirement and exist to keep high-frequency content away from the subtide, the
 noise and the main bands.
 
+Slope memory (damped trend)
+---------------------------
+
+The subtide trend (``m = 2``) has a level and a slope. By default the slope has a finite
+memory: ``--slope-memory 48h`` (Python ``slope_memory="48h"``; hours or any duration such
+as ``24h`` or ``2D``). ``--slope-memory inf`` (Python ``slope_memory=None`` or ``"inf"``)
+gives the undamped integrated random walk of earlier versions. The model is
+``mu_t = mu_(t-1) + beta_(t-1)``, ``beta_t = phi beta_(t-1) + zeta_t``, with
+``phi = exp(-step / tau)`` held fixed, so ``tau`` is the e-folding time of the slope. Its
+pseudo-spectrum is
+
+.. math::
+
+   S_\mu(\omega) = \frac{\sigma^2_\zeta}{(2 - 2\cos\omega)(1 - 2\phi\cos\omega + \phi^2)},
+
+which rolls off like the undamped trend (:math:`\omega^{-4}`) above the corner
+:math:`f_c \approx 1/(2\pi\tau)` and like a random walk below it. With ``tau`` of a day or
+more the steady-state gains, and so the filter requirements, are almost unchanged.
+The difference is at gaps and ends: a forecast carries the slope at the gap start for
+only about ``tau`` (``mu + beta tau / step`` at most), and a bridge across a gap much longer
+than ``tau`` stops following the slopes at the gap ends. The slope state is stationary
+(prior variance :math:`\sigma^2_\zeta/(1-\phi^2)`), so one fewer observation is dropped
+from the diffuse likelihood. The fit YAML stores ``model: slope_memory_h``; files without
+it are undamped. ``scha.fit`` requires ``m >= 2``.
+
+In gap cross-validation at five Delta stations (D1-D8, both cycle orders, gaps of
+6-96 h), 48 h never made the smoother worse by more than 1.4% and improved the one-sided
+forecast by a median of about 8%; 24 h was better on average but cost about 10% at 72 h
+gaps at a river station with sustained trends (Freeport). To check whether 24 h is safe
+for a record, fit both, starting the second from the first, and keep 24 h only if its
+log-likelihood is not lower:
+
+.. code-block:: bash
+
+   scha fit series.csv -o fit48.yaml --bands D1-D8
+   scha fit series.csv -o fit24.yaml --bands D1-D8 --slope-memory 24h --start fit48.yaml
+
+The summary of each fit prints ``loglik``. At the five stations this rule chose 24 h
+where cross-validation found it neutral or better, and kept 48 h at Freeport.
+
+Starting values
+---------------
+
+Without ``--start`` the fit starts from the periodogram (:func:`scha.start.auto_start`).
+A poor start can lead the optimiser to a local optimum in which the D1 band takes over
+the subtide (crossover near 0.05 cpd, a tiny ``sigma2_zeta``). The default
+``sub_cross`` requirement of 0.15 cpd rules this out without binding on sane fits, and a
+warning is logged if a fit's crossover lies at 0.05 cpd. ``--start fit.yaml`` starts from
+an earlier fit (same bands and step), and ``--prefit-undamped`` first fits the undamped
+model and starts the damped fit from it.
+
 Gain requirements
 =================
 
@@ -37,9 +88,10 @@ stated as steady-state smoother gains. In Python they are given as a
      - ``--sacrificial``
      - bands without a passband requirement: a count of the highest bands, or a spec
        such as ``D5-D6``
-   * - ``sub_cross``
+   * - ``sub_cross`` (0.15)
      - ``--sub-cross``
-     - require the subtide gain to be at least the D1 gain at this frequency (cpd)
+     - require the subtide gain to be at least the D1 gain at this frequency (cpd); the
+       default is a guard against D1 taking over the subtide, ``none`` removes it
    * - ``sub_pass``
      - ``--sub-pass``
      - require a subtide passband up to this frequency (cpd)

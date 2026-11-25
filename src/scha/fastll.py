@@ -14,15 +14,19 @@ When ``scale_rho`` is given the filter runs in scaled state coordinates ``x = D 
 unscaled coordinates.
 
 Trend prior ("diffuse" variance). The trend is non-stationary, so it has no
-stationary prior; each trend state gets variance ``sigma2_diffuse``, a large-variance
-approximation to a diffuse prior (:func:`diffuse_variance`). The first ``m`` observed
-values then mostly measure the prior, so :func:`scha_loglik_diffuse` and
+stationary prior; each undamped trend state gets variance ``sigma2_diffuse``, a
+large-variance approximation to a diffuse prior (:func:`diffuse_variance`); a damped
+trend state (``p.phi``) gets its stationary variance. The first ``p.n_diffuse``
+observed values (``m``, or ``m - 1`` when damped) then mostly measure the prior, so
+:func:`scha_loglik_diffuse` and
 :func:`scha_loglik_concentrated` leave them out. :func:`scha_loglik_concentrated`
 profiles ``sigma2_eps`` out of the likelihood, with all variances read as ratios to
 ``sigma2_eps``. These functions expect the data to be centred on its mean.
 Larger ``sigma2_diffuse / sigma2_eps`` lose digits in the early filter updates.
 """
 from __future__ import annotations
+
+from dataclasses import replace
 
 import numpy as np
 from numba import njit
@@ -598,7 +602,7 @@ def diffuse_variance(y: np.ndarray) -> float:
 
 def scha_loglik_diffuse(p: SCHAParams, y: np.ndarray, sigma2_diffuse: float,
                         scale_rho: float | None = None) -> float:
-    """Gaussian log-likelihood without the first p.m observations (diffuse trend).
+    """Gaussian log-likelihood without the first p.n_diffuse observations (diffuse trend).
 
     With ``sigma2_diffuse`` from :func:`diffuse_variance`, rescaling y by s shifts
     the result by exactly -n_used * log(s).
@@ -620,7 +624,8 @@ def scha_loglik_diffuse(p: SCHAParams, y: np.ndarray, sigma2_diffuse: float,
     -------
     float
         As :func:`scha_loglik`, but summed over the observed values after the
-        first ``p.m`` observed (non-NaN) ones, so ``n_used = n_obs - p.m``.
+        first ``p.n_diffuse`` observed (non-NaN) ones (``m``, or ``m - 1`` with a
+        damped trend), so ``n_used = n_obs - p.n_diffuse``.
 
     See Also
     --------
@@ -629,13 +634,13 @@ def scha_loglik_diffuse(p: SCHAParams, y: np.ndarray, sigma2_diffuse: float,
 
     Notes
     -----
-    The first ``m`` innovations have variance of order ``sigma2_diffuse`` and
+    The first ``p.n_diffuse`` innovations have variance of order ``sigma2_diffuse`` and
     mostly measure the large-variance trend prior rather than the parameters,
     so they are dropped. Leading gaps are handled because the count is of
     observed values.
     """
-    n, slogf, sv2f, _ = _filter_sums(np.asarray(y, dtype=float), *_prepare(p, sigma2_diffuse, scale_rho), p.m,
-                                     np.empty(0))
+    n, slogf, sv2f, _ = _filter_sums(np.asarray(y, dtype=float), *_prepare(p, sigma2_diffuse, scale_rho),
+                                     p.n_diffuse, np.empty(0))
     return float(-0.5 * (n * np.log(2.0 * np.pi) + slogf + sv2f))
 
 
@@ -680,8 +685,8 @@ def scha_loglik_concentrated(p: SCHAParams, y: np.ndarray, sigma2_diffuse_rel: f
     """Log-likelihood with sigma2_eps profiled out.
 
     The variances in p are read as ratios to sigma2_eps (p.sigma2_eps is ignored). The trend prior is
-    diffuse in those relative units and the first p.m observations are dropped (diffuse likelihood),
-    so the concentration is exact. Returns (concentrated log-likelihood, sigma2_eps estimate).
+    diffuse in those relative units and the first p.n_diffuse observations are dropped (diffuse
+    likelihood), so the concentration is exact. Returns (concentrated log-likelihood, sigma2_eps estimate).
 
     Parameters
     ----------
@@ -704,7 +709,7 @@ def scha_loglik_concentrated(p: SCHAParams, y: np.ndarray, sigma2_diffuse_rel: f
     loglik : float
         ``-0.5 * (n_used * (log(2 pi) + log(s2) + 1) + sum log F_t)``, where
         ``F_t`` are the innovation variances computed with sigma2_eps = 1 and
-        ``n_used`` is the number of observed values after the first ``p.m``.
+        ``n_used`` is the number of observed values after the first ``p.n_diffuse``.
     s2 : float
         The maximum-likelihood estimate of sigma2_eps given the variance
         ratios, ``sum(v_t^2 / F_t) / n_used`` over the same values.
@@ -723,9 +728,8 @@ def scha_loglik_concentrated(p: SCHAParams, y: np.ndarray, sigma2_diffuse_rel: f
     about ``log10(sigma2_diffuse_rel)`` significant digits are lost in the
     early filter updates; keep it below about 1e8 (see the design notes).
     """
-    pr = SCHAParams(m=p.m, n=p.n, rho=p.rho, lambdas=list(p.lambdas), sigma2_eps=1.0,
-                    sigma2_zeta=p.sigma2_zeta, sigma2_kappa=list(p.sigma2_kappa))
-    n, slogf, sv2f, _ = _filter_sums(np.asarray(y, dtype=float), *_prepare(pr, sigma2_diffuse_rel, scale_rho), p.m,
-                                     np.empty(0))
+    pr = replace(p, lambdas=list(p.lambdas), sigma2_eps=1.0, sigma2_kappa=list(p.sigma2_kappa))
+    n, slogf, sv2f, _ = _filter_sums(np.asarray(y, dtype=float), *_prepare(pr, sigma2_diffuse_rel, scale_rho),
+                                     p.n_diffuse, np.empty(0))
     s2 = sv2f / n
     return float(-0.5 * (n * (np.log(2.0 * np.pi) + np.log(s2) + 1.0) + slogf)), float(s2)

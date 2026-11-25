@@ -28,6 +28,35 @@ def _omega(cpd, step_h: float) -> np.ndarray:
     return 2.0 * np.pi * np.asarray(cpd, dtype=float) * float(step_h) / 24.0
 
 
+def trend_denominator(m: int, phi, w) -> np.ndarray:
+    """Return the denominator of the trend pseudo-spectrum, ``S_mu = sigma2_zeta / denominator``.
+
+    Undamped: ``(2 - 2 cos w)^m``. Damped (``phi``): ``(2 - 2 cos w)^(m-1) (1 - 2 phi cos w + phi^2)``,
+    from ``(1 - L)^(m-1) (1 - phi L) mu_t = zeta_(t-m+1)``. With m = 2 the second form rolls off like
+    the undamped trend (``w^-4``) above the corner ``w ~ (1 - phi) / sqrt(phi)`` and like a random walk
+    (``w^-2``) below it.
+
+    Parameters
+    ----------
+    m : int
+        Trend order.
+    phi : float or None
+        Damping of the lowest-order trend state per sample; None for undamped.
+    w : array_like
+        Frequencies in radians per sample.
+
+    Returns
+    -------
+    np.ndarray
+        Denominator, same shape as ``w``.
+    """
+    w = np.asarray(w, dtype=float)
+    d = 2.0 - 2.0 * np.cos(w)
+    if phi is None:
+        return d ** m
+    return d ** (m - 1) * (1.0 - 2.0 * phi * np.cos(w) + phi * phi)
+
+
 def component_spectra(p: SCHAParams, cpd, step_h: float, relative: bool = True) -> np.ndarray:
     """Return the closed-form component spectra.
 
@@ -56,7 +85,7 @@ def component_spectra(p: SCHAParams, cpd, step_h: float, relative: bool = True) 
     cw = np.cos(w[:, None, None] * d[None])
     scale = 1.0 / p.sigma2_eps if relative else 1.0
     S = np.empty((1 + len(p.lambdas), w.size))
-    S[0] = p.sigma2_zeta * scale / (2.0 - 2.0 * np.cos(w)) ** p.m
+    S[0] = p.sigma2_zeta * scale / trend_denominator(p.m, p.phi, w)
     for c, lc in enumerate(p.lambdas):
         num = np.einsum("jk,fjk->f", coef * np.cos(lc * d), cw)
         den = (1 + 4 * r**2 * np.cos(lc) ** 2 + r**4 - 4 * r * (1 + r**2) * np.cos(lc) * np.cos(w)

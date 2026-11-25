@@ -64,6 +64,31 @@ def test_yaml_round_trip(fitted, tmp_path):
         f2.decompose(fitted.y.resample("30min").first().asfreq("30min"))
 
 
+def test_slope_memory_default_round_trip_and_undamped(fitted, tmp_path):
+    assert fitted.params.phi == pytest.approx(np.exp(-0.25 / 48.0))
+    assert fitted.requirements.sub_cross == pytest.approx(0.15)
+    f = scha.fit(fitted.y, bands="D1-D4", slope_memory="24h", start=fitted, workers=1)
+    assert f.params.phi == pytest.approx(np.exp(-0.25 / 24.0))
+    assert f.diagnostics["requirements_met"] and "slope memory 24h" in f.summary()
+    path = tmp_path / "damped.yaml"
+    f.to_yaml(path)
+    f2 = scha.load_fit(path)
+    assert f2.params.phi == pytest.approx(f.params.phi)
+    assert np.allclose(f2.decompose(fitted.y)["subtide"], f.decompose()["subtide"], equal_nan=True)
+    u = scha.fit(fitted.y, bands="D1-D4", slope_memory="inf", start=fitted, workers=1)
+    assert u.params.phi is None and "slope_memory_h" not in u.to_dict()["model"]
+    assert scha.load_fit(_write(u, tmp_path / "undamped.yaml")).params.phi is None
+    with pytest.raises(ValueError):
+        scha.fit(fitted.y, bands="D1-D4", order=(1, 3), slope_memory="inf", workers=1)
+    with pytest.raises(ValueError):
+        scha.fit(fitted.y, bands="D1-D4", slope_memory=-1.0, workers=1)
+
+
+def _write(f, path):
+    f.to_yaml(path)
+    return path
+
+
 def test_fixed_parameters_and_restart(fitted):
     y = fitted.y
     f = scha.fit(y, bands="D1-D4", fixed={"rho": 0.98, "sigma2_zeta": 1e-8}, start=fitted, workers=1)
@@ -106,7 +131,7 @@ def test_freeport_auto_start_reaches_known_optimum():
     """
     from scha.io import read_series
     y = read_series(FREEPORT) / 100.0
-    f = scha.fit(y, requirements={"post_filter": None})
+    f = scha.fit(y, requirements={"post_filter": None}, slope_memory=None)
     assert f.diagnostics["loglik"] == pytest.approx(22702.04, abs=0.5)
     assert f.params.rho == pytest.approx(0.98802, abs=2e-4)
 
@@ -118,7 +143,7 @@ def test_units_do_not_matter():
     f2 = scha.fit(y * s, bands="D1-D4", method="ml", requirements={"post_filter": None}, start=None, workers=1)
     assert f2.params.rho == pytest.approx(f1.params.rho, rel=1e-4)
     assert f2.params.sigma2_eps == pytest.approx(f1.params.sigma2_eps * s * s, rel=1e-3)
-    n_used = int(y.notna().sum()) - 2
+    n_used = int(y.notna().sum()) - f1.params.n_diffuse
     assert f2.diagnostics["loglik"] == pytest.approx(f1.diagnostics["loglik"] - n_used * np.log(s), abs=0.05)
     d1, d2 = f1.decompose(), f2.decompose()
     assert np.allclose(d2["D2"] / s, d1["D2"], atol=1e-4 * y.std())

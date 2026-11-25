@@ -59,11 +59,13 @@ def test_cli_fit_config_and_products(csv_path, tmp_path):
     fit_yaml = tmp_path / "fit.yaml"
     r = CliRunner()
     res = r.invoke(main, ["fit", str(csv_path), "-o", str(fit_yaml), "--config", str(cfg), "--eps", "0.02",
-                          "--fix", "sigma2_zeta=2e-8", "-q"])
+                          "--fix", "sigma2_zeta=2e-8", "--slope-memory", "24h", "--sub-cross", "none", "-q"])
     assert res.exit_code == 0, res.output
     d = yaml.safe_load(fit_yaml.read_text())
     assert list(d["model"]["bands"]) == ["D1", "D2", "D3", "D4"]
+    assert d["model"]["slope_memory_h"] == pytest.approx(24.0)
     assert d["requirements"]["eps"] == 0.02 and d["requirements"]["post_filter"] is None
+    assert d["requirements"]["sub_cross"] is None
     assert d["fixed"] == {"rho": 0.985, "sigma2_zeta": 2e-8}
     assert d["params"]["rho"] == pytest.approx(0.985)
 

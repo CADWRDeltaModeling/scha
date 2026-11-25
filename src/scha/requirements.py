@@ -8,7 +8,7 @@ in cycles per day:
 - subtide: G_sub * H <= eps between bands and above the last band, with H the
   response of an optional cosine-Lanczos post-filter applied to the subtide;
 - optional subtide passband: G_sub >= 1 - delta from 0.02 cpd to ``sub_pass``;
-- optional crossover: G_sub >= G_D1 at ``sub_cross``;
+- crossover: G_sub >= G_D1 at ``sub_cross`` (default 0.15 cpd, a guard);
 - optional harmonic cap: G_j <= ``harmonic_cap`` on the lines of every tidal
   harmonic that no required band holds (sacrificial or unfitted bands, and k
   times M1 above D10 up to Nyquist), except band j's own lines;
@@ -22,7 +22,9 @@ holds, whether by widening (the top band) or through its skirts (a distant band
 with a large variance); that content then goes to the noise or to its own band.
 The raw subtide cap stops the trend from taking over the noise above D2, which the
 post-filtered subtide requirement cannot see because the post-filter response is
-negligible there.
+negligible there. The default crossover guard stops the D1 band from taking over the
+subtide (crossover near 0.05 cpd, a local optimum reached from poor starts); no sane fit
+seen has a crossover below 0.18 cpd.
 See .github/docs/scha_design.md, sections 1-3.
 """
 from __future__ import annotations
@@ -55,7 +57,9 @@ class Requirements:
         Bands without a passband requirement: an int k means the highest k
         fitted bands; a spec such as ``"D5-D6"`` names them (default 2; None means none).
     sub_cross : float, optional
-        Require G_sub >= G_D1 at this frequency (cpd). Default None (no requirement).
+        Require G_sub >= G_D1 at this frequency (cpd). Default 0.15, a guard that does not bind
+        on sane fits (lowest crossover seen 0.188 cpd) and rules out the D1 band taking over
+        the subtide; raise it to impose a crossover, or set None to remove it.
     sub_pass : float, optional
         Require G_sub >= 1 - delta from 0.02 cpd up to this frequency (cpd). Default None
         (no requirement).
@@ -77,7 +81,7 @@ class Requirements:
     delta: float = 0.01
     eps: float = 0.01
     sacrificial: Union[int, BandSpec, None] = 2
-    sub_cross: Optional[float] = None
+    sub_cross: Optional[float] = 0.15
     sub_pass: Optional[float] = None
     post_filter: Union[float, str, None] = "18h"
     harmonic_cap: Optional[float] = None

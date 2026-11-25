@@ -154,7 +154,8 @@ def _fold(task):
 def grid_cv(y: pd.Series, rho: Sequence[float], sigma2_zeta: Sequence[float], *, bands="D1-D6",
             order: tuple = (2, 3), folds: Optional[list] = None, gap: Duration = "25h",
             spacing: Duration = "250h", first: Duration = "100h", refit_folds: bool = True,
-            requirements=None, maxiter: int = 80, workers: Optional[int] = None) -> pd.DataFrame:
+            requirements=None, maxiter: int = 80, workers: Optional[int] = None,
+            slope_memory="48h") -> pd.DataFrame:
     """Score a (rho, sigma2_zeta) grid by withheld-gap prediction error.
 
     Parameters
@@ -182,6 +183,9 @@ def grid_cv(y: pd.Series, rho: Sequence[float], sigma2_zeta: Sequence[float], *,
         Optimiser iteration limit of each inner fit (default 80).
     workers : int, optional
         Processes over folds; default min(cpu count, number of folds).
+    slope_memory : float or str, optional
+        Memory of the subtide slope for every fit, as in :func:`scha.fit.fit` (default ``"48h"``;
+        ``inf`` for undamped).
 
     Returns
     -------
@@ -201,7 +205,7 @@ def grid_cv(y: pd.Series, rho: Sequence[float], sigma2_zeta: Sequence[float], *,
             for z in sigma2_zeta:
                 fixed = {"rho": float(r), "sigma2_zeta": float(z)}
                 kw = dict(bands=bands, order=order, method="ml", requirements=requirements, fixed=fixed,
-                          maxiter=maxiter)
+                          maxiter=maxiter, slope_memory=slope_memory)
                 full = fit(y, start=start, workers=1 if pool is not None else None, **kw)
                 start = full
                 pred = np.full(y.size, np.nan)

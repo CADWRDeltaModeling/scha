@@ -666,6 +666,71 @@ D1-D8), against lunar-day interpolation:
   power; it started sigma2_zeta 400x low and the fit fell into the D1-swallows-
   subtide optimum (ll 21383, kappa_D1 6e-5, zeta 8e-10).
 
+### Damped slope (2026-11-24)
+
+- Model: mu' = mu + beta, beta' = phi beta + zeta, phi = exp(-step / tau) fixed, tau the
+  e-folding time of the slope (`slope_memory`, default 48 h; `SCHAParams.phi`; YAML
+  `model: slope_memory_h`). Trend pseudo-spectrum
+  sigma2_zeta / ((2 - 2 cos w)(1 - 2 phi cos w + phi^2)); closed form checked against the
+  state-space transfer function. Like m = 2 (w^-4) above the corner f_c ~ 1 / (2 pi tau),
+  like a random walk below. One unit root; the slope is stationary (prior
+  sigma2_zeta / (1 - phi^2)), so the diffuse likelihood drops `n_diffuse = m - 1`
+  observations. The level increments are stationary: Var(mu_(t+h) - mu_t) =
+  g0 (h + 2 phi (h (1 - phi) - (1 - phi^h)) / (1 - phi)^2), g0 = sigma2_zeta / (1 - phi^2),
+  quadratic in h below tau and linear (step variance sigma2_zeta / (1 - phi)^2) above.
+  Continuous-time analogue: integrated Ornstein-Uhlenbeck.
+- Gains barely change for tau >= 1 d (LPS D1-D8 (2,3) cycles, sigma2_zeta rescaled to
+  hold G_sub at 0.6 cpd: x1.06 at 1 d, G_sub changes < 0.005 from 0.05 to 10 cpd;
+  0.5 d softens the passband, 0.940 -> 0.925 at 0.4 cpd). The constraints cannot see tau;
+  it acts at gaps and ends. Not a fix: level noise on m = 2 (Harvey's local linear trend)
+  rolls off as w^-2 at the bands and still bridges with a spline.
+- Gap CV, D1-D8, five sites (PDC, LPS, ANH, FPT, SDC), 6-48 h and 48-96 h layouts, tau
+  96/48/24/12 h warm-started down from the undamped fit (scha-paper
+  `results/e4_gap_cv_tau`). Median RMSE ratio to undamped, (2,3) / (2,4) the same on
+  matched cells:
+
+  | tau | 96 h | 48 h | 24 h | 12 h |
+  |---|---|---|---|---|
+  | smoother | 0.999 | 0.996 | 0.986 | 0.979 |
+  | forecast (2,3) | 0.957 | 0.927 | 0.888 | 0.884 |
+
+  - Smoother gains are largest on long gaps at quiet sites (SDC 96 h 0.88 at 24 h, 0.81
+    at 12 h; ANH, SDC 72 h 0.93; LPS 48-72 h 0.97). Short gaps at the elevation sites lose
+    slightly at short tau (1.02-1.06 at 6-12 h). FPT loses at short tau (72 h: 1.10 at
+    24 h, 1.48 at 12 h; 1.01 at 48 h): the river carries sustained trends.
+  - Forecast improves everywhere; FPT 72 h falls to 0.42 at 24 h (the slope-extrapolation
+    blow-up), ANH 96 h to 0.65.
+  - Likelihood (same gapped data) rises with damping; optimum about 2 d at FPT, 1 d at ANH
+    and SDC, <= 12 h at LPS and PDC. Rule "use 24 h if its likelihood is not lower than at
+    48 h" picks 24 h exactly where CV found it neutral or better (not at FPT).
+  - 48 h is the default: worst smoother cell +1.4%, forecast median 0.93.
+  - Crossovers barely move (+-0.02 cpd) except PDC, 0.34 -> 0.42 at 12 h.
+  - (2,4) stays about 6.5% behind (2,3) at every tau: tau and n are separable.
+  - Freeport example (2,3) D1-D6: 48 h raises ll by 29 (-59971 -> -59942).
+- Start trap: four (2,4) long-layout fits from the automatic start (ANH 24 and 48 h, LPS
+  and SDC 24 h) fell into the D1-swallows-subtide optimum (zeta 1e-23-1e-29, crossover at
+  the 0.05 cpd floor, ll 2800-3400 below undamped); warm starts reached normal optima.
+  Guard: `sub_cross` default 0.15 cpd (lowest sane stored crossover 0.188), a warning at
+  the floor, and opt-in `prefit_undamped`.
+- Damping does not rescue a forced high crossover. With D1 required only on O1/K1 and
+  `sub_cross` 0.65, the undamped smoother loses a median 7% (forecast 9%) against the free
+  crossover (0.56-0.60), all sites but PDC (6-12 h 0.82-0.88); tau 48 h added on top gives
+  the same 7.7% loss and the likelihoods add (crossover cost + damping gain to within
+  about 10). 0.6-0.7 cpd content is predicted better as D1 envelope modulation (carried
+  across gaps by the cycle) than as trend (bridged by a spline). A PL-like subtide edge
+  belongs in post-processing of the filled series, not in the fit. At ANH the D1 cusp-room
+  window is what caps the crossover near 0.62; on O1/K1 alone it can reach 0.72 with D1 >=
+  0.99 on Q1-OO1 but at -2300 ll.
+- m = 1 (random-walk trend) tried and dropped: it needs the raw cap and, at elevation
+  sites, `sub_cross`, and leaks above D8 (f^-2 roll-off). `scha.fit` requires m >= 2.
+- stochCycle `realistic_tide` (known subtide; 180 d; pumping from |C1|, |C2| is 14% of the
+  subtide variance, all below 0.3 cpd): subtide RMSE 0.0077 for constrained (2,4) D1-D4,
+  0.0103-0.0108 for the R Gibbs (2,4) (its four kappa stayed at the initial 1.35e-13),
+  0.0114 cosine-Lanczos 40 h, 0.0178 PL64, 0.0236 PL33 (mostly diurnal leakage: PL33
+  passes 11% at O1). Damping is neutral there (no gaps; ll -4 to -17, the spline-built
+  subtide suits the undamped trend). The synthetic has little subtide at 0.4-0.8 cpd, so
+  it does not test the D0/D1 boundary.
+
 ## 8. Open and deferred
 
 - D8 is the highest band planned; M9/M10 and the coloured background above it
@@ -679,23 +744,10 @@ D1-D8), against lunar-day interpolation:
   The same default question applies to `sub_raw_cap=0.1`.)
 - Smoother 95% coverage in withheld gaps is 0.74-0.94; check whether this is
   parameter uncertainty, non-Gaussian errors or nonstationarity.
-- Damped-slope trend (proposed 2026-11-24, not implemented): mu' = mu + beta,
-  beta' = phi beta + zeta, 0 < phi < 1; trend spectrum
-  sigma2_zeta / ((2 - 2 cos w)(1 - 2 phi cos w + phi^2)). Above the corner
-  1 / tau, tau = dt / (1 - phi), it rolls off like m = 2 (1/w^4), keeping the
-  subtide filter; across gaps much longer than tau the slope is forgotten and the
-  bridge tends to level-holding linear interpolation, like m = 1, without spline
-  overshoot. One unit root (I(1)); the slope is stationary with prior variance
-  sigma2_zeta / (1 - phi^2). Continuous-time analogue: integrated
-  Ornstein-Uhlenbeck (exact discretisation with exponentials in dt). tau of 1-2 d
-  puts the corner at 0.1-0.16 cpd, below the subtide/D1 crossover. phi would be a
-  new parameter, best set from a chosen tau rather than estimated. Not a fix:
-  adding level noise to m = 2 (Harvey's local linear trend) goes the wrong way
-  (1/w^2 roll-off at the tidal bands, spline across long gaps). Test first: ANH
-  and LPS long gaps with tau 1 and 2 d; check the subtide part of the gap error
-  and the subtide gain. Related, cheaper: an m = 1 refit for the same cases.
-  (2026-11-24: SDC shows the same long-gap subtide loss, and the FPT forecast
-  blow-up at 72 h is slope extrapolation; add SDC and FPT to the test.)
+- Damped-slope trend: done 2026-11-24, now the default (section 7, "Damped slope").
+  Pending: time-step conversion of a damped fit (phi^r; sigma2_zeta from the exact
+  integrated Ornstein-Uhlenbeck discretisation), and an exact derivation of the gap
+  bridge (`gap_bridge.py` can compute it from the smoother).
 - Within-band beat hypothesis for the PDC long-gap tidal loss: synthetic
   two-constituent tides (M2 + S2, K1 + O1) through each fit's smoother and through
   lunar-day interpolation (`gap_bridge.py` machinery).
@@ -844,7 +896,7 @@ D1-D8), against lunar-day interpolation:
   half-width is m = 1.25 * period / dt (101 weights at hourly); it is applied
   with `filtfilt`, so the response is the square of the coefficient transform,
   and 2m values are lost at each end.
-- Hourly 40 h: single-pass amplitude 0.5 at 40 h; squared 0.5 at 50.8 h
+  - Hourly 40 h: single-pass amplitude 0.5 at 40 h; squared 0.5 at 50.8 h
   (m = 50) or 48.6 h (m = 60, the 121 weights of Walters and Heston 1982).
 - Time-bandwidth limit for 121 hourly weights is about 0.2 cpd of transition
   width. SCHA faces a comparable limit but places the transition where the
@@ -896,3 +948,7 @@ Fixed bugs are not listed. R items refer to `f:\projects\stochCycle`.
   withhold 1100 samples per 1001-sample period, so about 99 samples per period
   are predicted twice and the later fold wins. Use a spacing that is a multiple
   of the gap (`scha.crossval` default: 25 h gaps every 250 h).
+
+
+- 
+

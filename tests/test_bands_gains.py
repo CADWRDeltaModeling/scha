@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -42,6 +44,20 @@ def test_closed_form_gains_match_state_space(step_h):
     g = gains(p, f, step_h)
     assert np.abs(g - gains_state_space(p, f, step_h)).max() < 1e-6
     assert np.all(g.sum(axis=0) <= 1.0 + 1e-12)
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.9, 0.99])
+def test_damped_trend_gains_match_state_space(phi):
+    step_h = 0.25
+    p = replace(_params(step_h), phi=phi)
+    f = np.linspace(0.01, 47.9, 400)
+    assert np.abs(gains(p, f, step_h) - gains_state_space(p, f, step_h)).max() < 1e-6
+    near = gains(replace(p, phi=1.0 - 1e-12), f, step_h)
+    assert np.abs(near - gains(_params(step_h), f, step_h)).max() < 1e-6
+    with pytest.raises(ValueError):
+        replace(p, m=1)
+    with pytest.raises(ValueError):
+        replace(p, phi=1.0)
 
 
 def test_gap_grid_and_margins():
@@ -105,6 +121,18 @@ def test_sub_raw_cap_grid_and_margins():
     rep = creq.report(p)
     assert rep["subtide_raw_max_gain"] == pytest.approx(gains(p, above, 0.25)[0].max())
     assert rep["subtide_raw_max_gain_cpd"] > BAND_LINES["D2"].max()
+
+
+def test_default_crossover_guard_rejects_d1_taking_the_subtide():
+    p = _params(0.25)
+    bands4 = ["D1", "D2", "D3", "D4"]
+    creq = CompiledRequirements.build(Requirements(sacrificial=0), bands4, 0.25)
+    k = creq._cross_index
+    assert creq._f[k] == pytest.approx(0.15)
+    assert creq.margins(p)[k] > 0
+    bad = replace(p, sigma2_zeta=1e-25, sigma2_kappa=[4e-6] + list(p.sigma2_kappa[1:]))
+    assert creq.margins(bad)[k] < 0
+    assert CompiledRequirements.build(Requirements(sacrificial=0, sub_cross=None), bands4, 0.25)._cross_index is None
 
 
 def test_post_filter_response_matches_vtools_impulse():

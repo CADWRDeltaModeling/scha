@@ -21,7 +21,7 @@ frequencies are in radians per sample.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 import numpy as np
@@ -390,12 +390,10 @@ _LN10 = float(np.log(10.0))
 def _with_variances(p: SCHAParams, s2_eps: float, s2_zeta: float, s2_kappa: Sequence[float]) -> SCHAParams:
     """Return a copy of `p` with sigma2_eps, sigma2_zeta and sigma2_kappa replaced.
 
-    m, n, rho and lambdas are copied unchanged.
+    m, n, rho, lambdas and phi are copied unchanged.
     """
-    return SCHAParams(
-        m=p.m,
-        n=p.n,
-        rho=p.rho,
+    return replace(
+        p,
         lambdas=list(p.lambdas),
         sigma2_eps=float(s2_eps),
         sigma2_zeta=float(s2_zeta),
@@ -639,6 +637,7 @@ def scha_em(
         sigma2_eps=float(params.sigma2_eps),
         sigma2_zeta=float(params.sigma2_zeta),
         sigma2_kappa=list(params.sigma2_kappa) if params.sigma2_kappa is not None else None,
+        phi=params.phi,
     )
     if fix_rho is not None:
         p.rho = float(fix_rho)

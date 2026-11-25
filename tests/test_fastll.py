@@ -1,4 +1,6 @@
 """scha.fastll against the reference filter and smoother in scha.ffbs (with and without gaps)."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -38,8 +40,9 @@ def _reference(p, y):
 
 
 @pytest.mark.parametrize("gaps", [False, True])
-def test_fastll_matches_reference(gaps):
-    p = _params()
+@pytest.mark.parametrize("phi", [None, 0.99])
+def test_fastll_matches_reference(gaps, phi):
+    p = replace(_params(), phi=phi)
     y = _y(p)
     if gaps:
         y[300:420] = np.nan
@@ -82,17 +85,18 @@ def test_signal_moments_match_reference(scaled):
     assert np.all(got["smooth_var"][gap] < got["pred_var"][gap])
 
 
-def test_diffuse_loglik_is_scale_equivariant_and_insensitive():
-    p = _params()
+@pytest.mark.parametrize("phi", [None, 0.99])
+def test_diffuse_loglik_is_scale_equivariant_and_insensitive(phi):
+    p = replace(_params(), phi=phi)
     y = _y(p) + 500.0
     y[300:420] = np.nan
     yc = y - np.nanmean(y)  # the fitting layer centres the level prior on the data mean
     s = 37.0
-    ps = SCHAParams(m=p.m, n=p.n, rho=p.rho, lambdas=p.lambdas, sigma2_eps=p.sigma2_eps * s * s,
-                    sigma2_zeta=p.sigma2_zeta * s * s, sigma2_kappa=[k * s * s for k in p.sigma2_kappa])
+    ps = replace(p, sigma2_eps=p.sigma2_eps * s * s, sigma2_zeta=p.sigma2_zeta * s * s,
+                 sigma2_kappa=[k * s * s for k in p.sigma2_kappa])
     ll = scha_loglik_diffuse(p, yc, diffuse_variance(yc), scale_rho=p.rho)
     lls = scha_loglik_diffuse(ps, yc * s, diffuse_variance(yc * s), scale_rho=p.rho)
-    n_used = int(np.isfinite(y).sum()) - p.m
+    n_used = int(np.isfinite(y).sum()) - (p.m if phi is None else p.m - 1)
     assert lls == pytest.approx(ll - n_used * np.log(s), abs=1e-6)
     ll100 = scha_loglik_diffuse(p, yc, 100.0 * diffuse_variance(yc), scale_rho=p.rho)
     assert ll100 == pytest.approx(ll, abs=1e-3)

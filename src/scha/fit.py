@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
@@ -423,7 +423,9 @@ class SCHAFit:
         str
         """
         p, d = self.params, self.diagnostics
-        lines = [f"SCHA({p.m},{p.n}) fit, method={self.method}, step={self.fit_freq}, bands={','.join(self.bands)}"]
+        damped = "" if p.phi is None else f", slope memory {_tau_hours(p.phi, self.step_h):.4g}h"
+        lines = [f"SCHA({p.m},{p.n}) fit{damped}, method={self.method}, step={self.fit_freq}, "
+                 f"bands={','.join(self.bands)}"]
         if "n_obs" in d:
             lines.append(f"  data: {d.get('start')} to {d.get('end')}, n={d['n']}, observed={d['n_obs']} "
                          f"({100 * d['gap_fraction']:.1f}% missing)")
@@ -444,22 +446,24 @@ class SCHAFit:
         -------
         dict
             Keys ``schema``, ``scha_version``, ``method``, ``fit_freq``, ``model``
-            (m, n, bands with cpd and lambda), ``params`` (native to ``fit_freq``),
-            ``fixed``, ``requirements`` and ``diagnostics``.
+            (m, n, ``slope_memory_h`` when the slope is damped, bands with cpd and lambda),
+            ``params`` (native to ``fit_freq``), ``fixed``, ``requirements`` and ``diagnostics``.
         """
         from . import __version__
         p = self.params
         fixed = dict(self.fixed)
         if isinstance(fixed.get("sigma2_kappa"), dict):
             fixed["sigma2_kappa"] = {self.bands[int(c)]: float(v) for c, v in fixed["sigma2_kappa"].items()}
+        model = {"m": p.m, "n": p.n}
+        if p.phi is not None:
+            model["slope_memory_h"] = float(_tau_hours(p.phi, self.step_h))
+        model["bands"] = {b: {"cpd": float(c), "lambda": float(l)} for b, c, l in zip(self.bands, self.cpd, p.lambdas)}
         return {
             "schema": _SCHEMA,
             "scha_version": str(__version__),
             "method": self.method,
             "fit_freq": self.fit_freq,
-            "model": {"m": p.m, "n": p.n,
-                      "bands": {b: {"cpd": float(c), "lambda": float(l)}
-                                for b, c, l in zip(self.bands, self.cpd, p.lambdas)}},
+            "model": model,
             "params": {"rho": float(p.rho), "sigma2_eps": float(p.sigma2_eps), "sigma2_zeta": float(p.sigma2_zeta),
                        "sigma2_kappa": {b: float(k) for b, k in zip(self.bands, p.sigma2_kappa)}},
             "fixed": {k: (float(v) if not isinstance(v, dict) else v) for k, v in fixed.items()},
@@ -493,9 +497,11 @@ def _from_dict(d: dict) -> SCHAFit:
     step_h = freq_hours(d["fit_freq"])
     lam = [float(v) for v in lambdas_from_cpd([band_cpd(b) for b in bands], step_h)]
     pr = d["params"]
+    tau = d["model"].get("slope_memory_h")
     p = SCHAParams(m=int(d["model"]["m"]), n=int(d["model"]["n"]), rho=float(pr["rho"]), lambdas=lam,
                    sigma2_eps=float(pr["sigma2_eps"]), sigma2_zeta=float(pr["sigma2_zeta"]),
-                   sigma2_kappa=[float(pr["sigma2_kappa"][b]) for b in bands])
+                   sigma2_kappa=[float(pr["sigma2_kappa"][b]) for b in bands],
+                   phi=None if tau is None else _phi_from_tau(tau, step_h))
     return SCHAFit(params=p, bands=bands, fit_freq=d["fit_freq"], method=d["method"],
                    requirements=Requirements.from_dict(d.get("requirements")),
                    fixed=_resolve_fixed(d.get("fixed"), bands), diagnostics=dict(d.get("diagnostics") or {}))
@@ -523,11 +529,52 @@ def load_fit(path) -> SCHAFit:
     return _from_dict(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
 
 
-def _start_params(start, y: pd.Series, bands: list, step_h: float, m: int, n: int, lam: list) -> SCHAParams:
+_DEFAULT_SLOPE_MEMORY = "48h"
+_CROSSOVER_FLOOR = 0.05  # lower end of the crossover search in scha.gains.crossover
+
+
+def _phi_from_tau(tau_h: float, step_h: float) -> float:
+    """Return the per-sample trend damping ``exp(-step_h / tau_h)`` for a slope memory of ``tau_h`` hours."""
+    return float(np.exp(-float(step_h) / float(tau_h)))
+
+
+def _tau_hours(phi: float, step_h: float) -> float:
+    """Return the slope memory in hours, ``-step_h / log(phi)``, of a per-sample damping ``phi`` (0 at phi = 0)."""
+    return float(-step_h / np.log(phi)) if phi > 0.0 else 0.0
+
+
+def _resolve_slope_memory(slope_memory) -> Optional[float]:
+    """Return ``slope_memory`` (see :func:`scha.fit.fit`) in hours, or None for an undamped slope.
+
+    None, ``inf`` (float) and the strings ``"inf"`` and ``"none"`` mean undamped.
+
+    Raises
+    ------
+    ValueError
+        If the value is not positive or not a valid duration string.
+    """
+    if slope_memory is None:
+        return None
+    if isinstance(slope_memory, str):
+        if slope_memory.strip().lower() in ("inf", "none"):
+            return None
+        tau = freq_hours(slope_memory)
+    else:
+        tau = float(slope_memory)
+        if np.isinf(tau) and tau > 0:
+            return None
+    if not tau > 0.0:
+        raise ValueError("slope_memory must be positive (or inf for an undamped slope).")
+    return tau
+
+
+def _start_params(start, y: pd.Series, bands: list, step_h: float, m: int, n: int, lam: list,
+                  phi: Optional[float] = None) -> SCHAParams:
     """Resolve ``start`` (see :func:`scha.fit.fit`) to starting :class:`scha.params.SCHAParams`.
 
     None or ``"auto"`` calls :func:`scha.start.auto_start`; a path is loaded with
-    :func:`scha.fit.load_fit`; a fit contributes its parameters.
+    :func:`scha.fit.load_fit`; a fit contributes its parameters. The result carries the
+    requested trend damping ``phi`` whatever the start's own damping.
 
     Parameters
     ----------
@@ -543,6 +590,8 @@ def _start_params(start, y: pd.Series, bands: list, step_h: float, m: int, n: in
         Trend and cycle orders.
     lam : list of float
         Cycle frequencies in radians per sample.
+    phi : float or None, optional
+        Trend damping per sample of the model being fitted (default None, undamped).
 
     Raises
     ------
@@ -551,7 +600,7 @@ def _start_params(start, y: pd.Series, bands: list, step_h: float, m: int, n: in
         start parameters do not match ``m``, ``n`` and ``lam``.
     """
     if start is None or (isinstance(start, str) and start == "auto"):
-        return auto_start(y.to_numpy(), step_h, lam, m=m, n=n)
+        return auto_start(y.to_numpy(), step_h, lam, m=m, n=n, phi=phi)
     if isinstance(start, (str, Path)):
         start = load_fit(start)
     if isinstance(start, SCHAFit):
@@ -562,12 +611,13 @@ def _start_params(start, y: pd.Series, bands: list, step_h: float, m: int, n: in
         raise ValueError("start must be None, 'auto', a fit, a fit YAML path or SCHAParams.")
     if (start.m, start.n) != (m, n) or not np.allclose(start.lambdas, lam):
         raise ValueError("Start parameters do not match the requested order and bands.")
-    return start
+    return replace(start, lambdas=list(start.lambdas), sigma2_kappa=list(start.sigma2_kappa), phi=phi)
 
 
 def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "constrained",
         requirements: Union[Requirements, dict, None] = None, fixed: Optional[dict] = None, start=None,
-        maxiter: int = 80, workers: Optional[int] = None, verbose: bool = False) -> SCHAFit:
+        maxiter: int = 80, workers: Optional[int] = None, verbose: bool = False,
+        slope_memory=_DEFAULT_SLOPE_MEMORY, prefit_undamped: bool = False) -> SCHAFit:
     """Fit a SCHA model to a regular time series.
 
     Parameters
@@ -585,7 +635,8 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
         fix sigma2_kappa; rho is held at its start value, or at the fixed value if given).
     requirements : scha.requirements.Requirements or dict, optional
         Gain requirements; default ``Requirements()`` (delta = eps = 0.01, highest
-        two bands sacrificial, 18 h cosine-Lanczos post-filter on the subtide). The
+        two bands sacrificial, 18 h cosine-Lanczos post-filter on the subtide, subtide/D1
+        crossover guard at 0.15 cpd). The
         requirements are checked and reported for every method but only imposed by
         ``"constrained"``.
     fixed : dict, optional
@@ -601,6 +652,16 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
         Processes for gradient evaluation (see :func:`scha.mlfit.fit_ml`).
     verbose : bool, optional
         Print per-iteration progress (default False).
+    slope_memory : float or str, optional
+        Memory of the subtide slope: the e-folding time ``tau`` of the trend's lowest-order
+        state (the slope for m = 2), in hours or as a duration such as ``"24h"`` or ``"2D"``.
+        The per-sample damping ``phi = exp(-step / tau)`` is held fixed, not estimated.
+        Default ``"48h"``. ``inf`` (or None, ``"inf"``, ``"none"``) gives the undamped m-fold
+        integrated random walk.
+    prefit_undamped : bool, optional
+        With an automatic start and a finite ``slope_memory``, first fit the undamped model and
+        start the damped fit from it (about twice the time; default False). A guard against
+        poor automatic starts in addition to the default crossover requirement.
 
     Returns
     -------
@@ -612,8 +673,15 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
     ------
     ValueError
         If ``method`` is not one of ``"constrained"``, ``"ml"``, ``"em"``; if ``method="em"``
-        is combined with a fixed ``sigma2_kappa``; or if ``y``, ``bands``, ``fixed`` or
+        is combined with a fixed ``sigma2_kappa``; if m < 2; if ``slope_memory`` is not positive;
+        or if ``y``, ``bands``, ``fixed`` or
         ``start`` are invalid (including a band at or above Nyquist for the step of ``y``).
+
+    Notes
+    -----
+    A warning is logged if the fitted subtide/D1 crossover lies at the lower end of the search
+    (0.05 cpd): the D1 band has taken over the subtide, which the default ``sub_cross``
+    requirement prevents.
     """
     if method not in METHODS:
         raise ValueError(f"method must be one of {METHODS}.")
@@ -621,12 +689,21 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
     bands = parse_bands(bands)
     m, n = (int(v) for v in order)
     step_h = step_hours(y.index)
+    if m < 2:
+        raise ValueError("scha.fit needs a trend order m >= 2.")
+    tau = _resolve_slope_memory(slope_memory)
+    phi = None if tau is None else _phi_from_tau(tau, step_h)
+    if prefit_undamped and phi is not None and (start is None or (isinstance(start, str) and start == "auto")):
+        logger.info("Pre-fitting the undamped model as the start")
+        start = fit(y, bands=bands, order=(m, n), method=method, requirements=requirements, fixed=fixed,
+                    maxiter=maxiter, workers=workers, verbose=verbose, slope_memory=None)
     lam = [float(v) for v in lambdas_from_cpd([band_cpd(b) for b in bands], step_h)]
     req = requirements if isinstance(requirements, Requirements) else Requirements.from_dict(requirements)
     creq = CompiledRequirements.build(req, bands, step_h)
     fixed_idx = _resolve_fixed(fixed, bands)
-    p0 = _start_params(start, y, bands, step_h, m, n, lam)
-    logger.info("Fitting SCHA(%d,%d) %s to %d samples at %s (%.1f%% missing), method=%s", m, n, ",".join(bands),
+    p0 = _start_params(start, y, bands, step_h, m, n, lam, phi=phi)
+    logger.info("Fitting SCHA(%d,%d)%s %s to %d samples at %s (%.1f%% missing), method=%s", m, n,
+                "" if tau is None else f" slope memory {tau:g}h", ",".join(bands),
                 y.size, _freqstr(y.index), 100.0 * y.isna().mean(), method)
 
     t0 = time.time()
@@ -636,10 +713,10 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
         from .em_fit import scha_em
         if "sigma2_kappa" in fixed_idx:
             raise ValueError("method='em' cannot hold sigma2_kappa fixed.")
-        p_init = SCHAParams(m=p0.m, n=p0.n, rho=p0.rho, lambdas=list(p0.lambdas),
-                            sigma2_eps=float(fixed_idx.get("sigma2_eps", p0.sigma2_eps)),
-                            sigma2_zeta=float(fixed_idx.get("sigma2_zeta", p0.sigma2_zeta)),
-                            sigma2_kappa=list(p0.sigma2_kappa))
+        p_init = replace(p0, lambdas=list(p0.lambdas),
+                         sigma2_eps=float(fixed_idx.get("sigma2_eps", p0.sigma2_eps)),
+                         sigma2_zeta=float(fixed_idx.get("sigma2_zeta", p0.sigma2_zeta)),
+                         sigma2_kappa=list(p0.sigma2_kappa))
         rho_em = float(fixed_idx.get("rho", p0.rho))
         yc, _, sd = SCHAFit._centred(y)
         p = scha_em(yc, p_init, fix_rho=rho_em,
@@ -664,6 +741,10 @@ def fit(y, bands: BandSpec = "D1-D6", order: tuple = (2, 3), method: str = "cons
                 gap_fraction=float(y.isna().mean()), name=None if y.name is None else str(y.name))
     logger.info("Done: loglik=%.2f success=%s requirements_met=%s crossover=%.3f cpd (%.0f s)", diag["loglik"],
                 diag["success"], diag["requirements_met"], diag["crossover_cpd"], diag["runtime_s"])
+    if diag["crossover_cpd"] <= _CROSSOVER_FLOOR + 1e-9:
+        logger.warning("Subtide/D1 crossover at the search floor (%.2f cpd): the D1 band has taken over the "
+                       "subtide. Set requirements sub_cross (default 0.15) or start from another fit.",
+                       _CROSSOVER_FLOOR)
     return SCHAFit(params=p, bands=bands, fit_freq=_freqstr(y.index), method=method, requirements=req,
                    fixed=fixed_idx, diagnostics=diag, y=y)
 

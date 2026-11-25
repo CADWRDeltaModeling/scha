@@ -33,6 +33,9 @@ before changing estimation code or proposing modelling changes. Key decisions:
   (see the State scaling subsection of the design doc).
 - No physical-unit tolerances and no external benchmark filters as fitting
   requirements.
+- The subtide slope is damped with a fixed memory (`slope_memory`, default 48 h;
+  `inf` is the undamped trend of the R package), chosen by gap cross-validation, not
+  estimated. A subtide/D1 crossover guard (`sub_cross` 0.15 cpd) is on by default.
 
 Record new durable lessons and pending fixes there, not in the R package.
 

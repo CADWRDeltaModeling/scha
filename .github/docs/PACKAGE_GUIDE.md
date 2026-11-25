@@ -6,9 +6,10 @@ govern changes and [scha_design.md](scha_design.md) for design decisions.
 ## Model
 
 y_t = trend_t + sum_j cycle_j,t + eps_t. The trend is an m-th order integrated
-random walk (subtide); each cycle is an n-th order stochastic cycle with damping
-rho at a fixed frequency lambda_j (radians per sample). SCHA(m,n) names the
-orders; Freeport work uses m = 2, n = 3 or 4, 6 or 8 cycles at k * M1.
+random walk (subtide) whose lowest-order state (the slope for m = 2) is damped with
+memory `slope_memory` (default 48 h; `inf` is undamped); each cycle is an n-th order
+stochastic cycle with damping rho at a fixed frequency lambda_j (radians per sample).
+SCHA(m,n) names the orders; Freeport work uses m = 2, n = 3 or 4, 6 or 8 cycles at k * M1.
 
 ## Using it
 
@@ -31,10 +32,11 @@ scha gains fit.yaml -o gains.csv
 scha crossval series.csv --config cv.yaml -o cv.csv
 ```
 
-Defaults of `scha.fit`: SCHA(2,3), bands D1-D6, constrained method,
-`Requirements()` (delta = eps = 0.01, highest two bands sacrificial, 18 h
-cosine-Lanczos post-filter on the subtide), automatic start. Parameters are
-native to the step they were fitted at (`fit_freq` in the YAML).
+Defaults of `scha.fit`: SCHA(2,3), bands D1-D6, constrained method, slope memory
+48 h, `Requirements()` (delta = eps = 0.01, highest two bands sacrificial, 18 h
+cosine-Lanczos post-filter on the subtide, subtide/D1 crossover guard at 0.15 cpd),
+automatic start. Parameters are native to the step they were fitted at (`fit_freq`
+in the YAML). Reproducing an undamped (pre-2026-11-24) fit needs `slope_memory=None`.
 
 ## Module map (`src/scha`)
 

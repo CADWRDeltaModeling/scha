@@ -16,13 +16,13 @@ a dms_datastore-style CSV: ``#`` header lines followed by a ``datetime,value`` t
 
 This takes about half a minute and logs progress and a summary::
 
-   SCHA(2,3) fit, method=constrained, step=15min, bands=D1,D2,D3,D4,D5,D6
+   SCHA(2,3) fit, slope memory 48h, method=constrained, step=15min, bands=D1,D2,D3,D4,D5,D6
      data: 2014-02-22 01:45:00 to 2014-08-28 13:45:00, n=18001, observed=18001 (0.0% missing)
-     loglik=-59971.11  success=True  Optimization terminated successfully
-     rho=0.989628  sigma2_eps=2.5350e+01  sigma2_zeta=3.8400e-03
-     sigma2_kappa: D1=1.238e-06  D2=8.619e-07  D3=1.390e-07  D4=5.873e-08  D5=1.134e-08  D6=4.087e-09
-     subtide/D1 crossover: 0.589 cpd
-     requirements: D1 min 0.9951  D2 min 0.9997  D3 min 0.9992  D4 min 0.9980  sub*H max 1.00e-02@1.41
+     loglik=-59941.80  success=True  Optimization terminated successfully
+     rho=0.989503  sigma2_eps=2.5320e+01  sigma2_zeta=4.2649e-03
+     sigma2_kappa: D1=1.412e-06  D2=9.187e-07  D3=1.447e-07  D4=6.098e-08  D5=1.181e-08  D6=4.307e-09
+     subtide/D1 crossover: 0.588 cpd
+     requirements: D1 min 0.9951  D2 min 0.9997  D3 min 0.9992  D4 min 0.9979  sub*H max 1.00e-02@1.42
 
 The variances carry the units of the data squared; ``rho`` and the gains do not.
 The times in this example file are nominal (see the ``time_note`` in its header), so

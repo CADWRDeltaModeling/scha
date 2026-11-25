@@ -24,12 +24,12 @@ from .phase import DEFAULT_EPOCH, amplitude_phase
 logger = logging.getLogger("scha.cli")
 
 _FIT_KEYS = ("column", "bands", "order", "method", "requirements", "fixed", "start",
-             "maxiter", "workers", "decomposition")
+             "maxiter", "workers", "decomposition", "slope_memory", "prefit_undamped")
 
 
 def fit_file(input, output, *, column=None, bands="D1-D6", order=(2, 3),
              method="constrained", requirements=None, fixed=None, start=None, maxiter=80, workers=None,
-             decomposition=None, verbose=False) -> SCHAFit:
+             decomposition=None, verbose=False, slope_memory="48h", prefit_undamped=False) -> SCHAFit:
     """Fit a CSV series and write the fit YAML (and optionally the decomposition).
 
     Parameters
@@ -58,6 +58,11 @@ def fit_file(input, output, *, column=None, bands="D1-D6", order=(2, 3),
         Also write the decomposition CSV here (index label ``datetime``).
     verbose : bool, optional
         Print per-iteration optimiser output (default False). Passed to :func:`scha.fit.fit`.
+    slope_memory : float or str, optional
+        Memory of the subtide slope (hours, a duration such as ``"24h"``, or ``"inf"`` for
+        undamped); default ``"48h"``. Passed to :func:`scha.fit.fit`.
+    prefit_undamped : bool, optional
+        Start a damped fit from an undamped pre-fit (default False). Passed to :func:`scha.fit.fit`.
 
     Returns
     -------
@@ -66,7 +71,8 @@ def fit_file(input, output, *, column=None, bands="D1-D6", order=(2, 3),
     """
     y = read_series(input, column=column)
     f = fit(y, bands=bands, order=tuple(order), method=method, requirements=requirements, fixed=fixed,
-            start=start, maxiter=maxiter, workers=workers, verbose=verbose)
+            start=start, maxiter=maxiter, workers=workers, verbose=verbose, slope_memory=slope_memory,
+            prefit_undamped=prefit_undamped)
     f.diagnostics["source"] = str(input)
     f.to_yaml(output)
     logger.info("Wrote %s", output)
@@ -193,12 +199,12 @@ def gains_file(fit_path, output, *, cpd_max: Optional[float] = None, npoints: in
 
 
 _CV_KEYS = ("column", "rho", "sigma2_zeta", "bands", "order", "gap", "spacing", "first",
-            "refit_folds", "requirements", "maxiter", "workers")
+            "refit_folds", "requirements", "maxiter", "workers", "slope_memory")
 
 
 def crossval_file(input, output, *, rho, sigma2_zeta, column=None, bands="D1-D6",
                   order=(2, 3), gap="25h", spacing="250h", first="100h", refit_folds=True, requirements=None,
-                  maxiter=80, workers=None) -> pd.DataFrame:
+                  maxiter=80, workers=None, slope_memory="48h") -> pd.DataFrame:
     """Run :func:`scha.crossval.grid_cv` on a CSV series and write the score table.
 
     Parameters
@@ -226,6 +232,8 @@ def crossval_file(input, output, *, rho, sigma2_zeta, column=None, bands="D1-D6"
         Optimiser iteration limit of each inner fit (default 80).
     workers : int, optional
         Processes over folds; default min(cpu count, number of folds).
+    slope_memory : float or str, optional
+        Memory of the subtide slope (default ``"48h"``; ``"inf"`` for undamped).
 
     Returns
     -------
@@ -235,7 +243,8 @@ def crossval_file(input, output, *, rho, sigma2_zeta, column=None, bands="D1-D6"
     from .crossval import grid_cv
     y = read_series(input, column=column)
     df = grid_cv(y, rho, sigma2_zeta, bands=bands, order=tuple(order), gap=gap, spacing=spacing, first=first,
-                 refit_folds=refit_folds, requirements=requirements, maxiter=maxiter, workers=workers)
+                 refit_folds=refit_folds, requirements=requirements, maxiter=maxiter, workers=workers,
+                 slope_memory=slope_memory)
     df.to_csv(output, index=False)
     logger.info("Wrote %s", output)
     return df
@@ -321,13 +330,18 @@ def main():
 @_series_options
 @click.option("--bands", default=None, help="Bands, e.g. D1-D6 (default) or D1,D2,D4.")
 @click.option("--order", default=None, help="Trend and cycle order m,n (default 2,3).")
+@click.option("--slope-memory", default=None,
+              help="Memory of the subtide slope, e.g. 48h (default), 24h, 2D, or inf for an undamped slope.")
+@click.option("--prefit-undamped", is_flag=True,
+              help="With an automatic start, fit the undamped model first and start from it.")
 @click.option("--method", type=click.Choice(["constrained", "ml", "em"]), default=None,
               help="Estimation method (default constrained).")
 @click.option("--delta", type=float, default=None, help="Passband tolerance (default 0.01).")
 @click.option("--eps", type=float, default=None, help="Subtide gap tolerance (default 0.01).")
 @click.option("--sacrificial", default=None, help="Bands without passband requirement: count, spec or none "
                                                   "(default 2 = highest two).")
-@click.option("--sub-cross", type=float, default=None, help="Require subtide gain >= D1 gain at this cpd.")
+@click.option("--sub-cross", default=None,
+              help="Require subtide gain >= D1 gain at this cpd (default 0.15, a guard; none removes it).")
 @click.option("--sub-pass", type=float, default=None, help="Require subtide passband up to this cpd.")
 @click.option("--harmonic-cap", type=float, default=None,
               help="Cap each band's gain at this on every harmonic no required band holds, except its own.")
@@ -344,9 +358,9 @@ def main():
               help="Also write the decomposition CSV.")
 @click.option("--verbose", "-v", is_flag=True, help="Per-iteration optimiser output.")
 @_logging_options
-def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sacrificial, sub_cross,
-            sub_pass, harmonic_cap, sub_raw_cap, post_filter, fix, start_fit, maxiter, workers, decomposition,
-            verbose):
+def fit_cmd(input, output, config, column, bands, order, slope_memory, prefit_undamped, method, delta, eps,
+            sacrificial, sub_cross, sub_pass, harmonic_cap, sub_raw_cap, post_filter, fix, start_fit, maxiter,
+            workers, decomposition, verbose):
     """Fit a SCHA model to the series in INPUT and write the fit YAML.
 
     \f
@@ -366,14 +380,20 @@ def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sac
         Bands, e.g. ``D1-D6`` or ``D1,D2,D4`` (``--bands``).
     order : str or None
         Trend and cycle order as ``m,n`` (``--order``).
+    slope_memory : str or None
+        Memory of the subtide slope, a duration such as ``48h`` or ``inf`` (``--slope-memory``).
+    prefit_undamped : bool
+        Start a damped fit from an undamped pre-fit (``--prefit-undamped``).
     method : {"constrained", "ml", "em"} or None
         Estimation method (``--method``).
     delta, eps : float or None
         Passband and subtide gap tolerances (``--delta``, ``--eps``).
     sacrificial : str or None
         Count, band spec or ``none`` (``--sacrificial``).
-    sub_cross, sub_pass : float or None
-        Subtide crossover and passband requirements in cpd (``--sub-cross``, ``--sub-pass``).
+    sub_cross : str or None
+        Subtide crossover requirement in cpd, or ``none`` to remove the default guard (``--sub-cross``).
+    sub_pass : float or None
+        Subtide passband requirement in cpd (``--sub-pass``).
     harmonic_cap : float or None
         Cap on band gains at harmonics no required band holds (``--harmonic-cap``).
     sub_raw_cap : float or None
@@ -403,9 +423,11 @@ def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sac
             raise click.BadParameter(f"Unknown config keys {sorted(unknown)}; allowed {list(_FIT_KEYS)}.",
                                      param_hint="--config")
     req = dict(kw.get("requirements") or {})
-    flags = dict(delta=delta, eps=eps, sub_cross=sub_cross, sub_pass=sub_pass, harmonic_cap=harmonic_cap,
-                 sub_raw_cap=sub_raw_cap)
+    flags = dict(delta=delta, eps=eps, sub_pass=sub_pass, harmonic_cap=harmonic_cap, sub_raw_cap=sub_raw_cap)
     req.update({k: v for k, v in flags.items() if v is not None})
+    if sub_cross is not None:
+        sc = _none_or(sub_cross)
+        req["sub_cross"] = None if sc is None else float(sc)
     if sacrificial is not None:
         s = _none_or(sacrificial)
         req["sacrificial"] = int(s) if s is not None and s.isdigit() else s
@@ -415,9 +437,11 @@ def fit_cmd(input, output, config, column, bands, order, method, delta, eps, sac
     if fix:
         kw["fixed"] = {**(kw.get("fixed") or {}), **_parse_fix(fix)}
     over = dict(column=column, bands=bands, method=method, maxiter=maxiter,
-                workers=workers, decomposition=decomposition,
+                workers=workers, decomposition=decomposition, slope_memory=slope_memory,
                 start=None if start_fit is None else str(start_fit))
     kw.update({k: v for k, v in over.items() if v is not None})
+    if prefit_undamped:
+        kw["prefit_undamped"] = True
     if order is not None:
         kw["order"] = tuple(int(v) for v in order.split(","))
     fit_file(input, output, verbose=verbose, **kw)

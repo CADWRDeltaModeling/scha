@@ -29,11 +29,17 @@ class SCHAParams:
     sigma2_kappa : list of float
         Innovation variance of each cycle, same length as ``lambdas``. None becomes
         ``1e-12`` for every cycle.
+    phi : float or None
+        Damping of the trend's lowest-order state (the slope for ``m = 2``), per sample,
+        in [0, 1): ``mu_1,t = phi mu_1,t-1 + zeta_t``. None (default) is the undamped
+        ``m``-fold integrated random walk. A damped slope with memory ``tau`` hours has
+        ``phi = exp(-step_h / tau)``.
 
     Raises
     ------
     ValueError
-        If ``sigma2_kappa`` and ``lambdas`` differ in length.
+        If ``sigma2_kappa`` and ``lambdas`` differ in length, or ``phi`` is given with
+        ``m < 2`` or outside [0, 1).
     """
     m: int = 2
     n: int = 4
@@ -46,6 +52,8 @@ class SCHAParams:
     sigma2_eps: float = 1e-3
     sigma2_zeta: float = 1e-6
     sigma2_kappa: list = None  # per-cycle variance, length == len(lambdas)
+    phi: Optional[float] = None
+
     def __post_init__(self):
         if self.lambdas is None:
             self.lambdas = []
@@ -53,3 +61,14 @@ class SCHAParams:
             self.sigma2_kappa = [1e-12] * len(self.lambdas)
         if len(self.sigma2_kappa) != len(self.lambdas):
             raise ValueError("sigma2_kappa and lambdas must have the same length (Nc).")
+        if self.phi is not None:
+            if self.m < 2:
+                raise ValueError("A damped trend (phi) needs m >= 2.")
+            if not 0.0 <= self.phi < 1.0:
+                raise ValueError("phi must be in [0, 1).")
+            self.phi = float(self.phi)
+
+    @property
+    def n_diffuse(self) -> int:
+        """Number of trend states with a diffuse prior: ``m``, or ``m - 1`` with a damped trend."""
+        return self.m if self.phi is None else self.m - 1

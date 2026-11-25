@@ -82,6 +82,8 @@ class Problem:
         Profile sigma2_eps out (no variance fixed).
     sigma2_diffuse : float
         Trend prior variance for the ordinary (diffuse) likelihood.
+    phi : float or None
+        Trend damping per sample, held fixed (see :class:`scha.params.SCHAParams`).
     """
 
     m: int
@@ -91,6 +93,7 @@ class Problem:
     free: np.ndarray
     concentrated: bool
     sigma2_diffuse: float = 1.0
+    phi: Optional[float] = None
 
     @property
     def nc(self) -> int:
@@ -112,7 +115,7 @@ class Problem:
         nc = self.nc
         return SCHAParams(m=self.m, n=self.n, rho=float(1.0 - np.exp(x[2 + nc])), lambdas=list(self.lambdas),
                           sigma2_eps=float(np.exp(x[0])), sigma2_zeta=float(np.exp(x[1])),
-                          sigma2_kappa=[float(v) for v in np.exp(x[2:2 + nc])])
+                          sigma2_kappa=[float(v) for v in np.exp(x[2:2 + nc])], phi=self.phi)
 
     def z0(self) -> np.ndarray:
         """Return the start of the optimiser variables.
@@ -345,7 +348,8 @@ def make_problem(p0: SCHAParams, fixed: Optional[dict] = None) -> Problem:
         free[0] = False  # eps is profiled out
     if not free.any():
         raise ValueError("All parameters are fixed; nothing to estimate.")
-    return Problem(m=p0.m, n=p0.n, lambdas=list(p0.lambdas), x0=x0, free=free, concentrated=concentrated)
+    return Problem(m=p0.m, n=p0.n, lambdas=list(p0.lambdas), x0=x0, free=free, concentrated=concentrated,
+                   phi=p0.phi)
 
 
 def fit_ml(y: np.ndarray, p0: SCHAParams, creq: Optional[CompiledRequirements] = None,
